@@ -1,5 +1,7 @@
 # Acme Gate Pass
 
+> **Portfolio copy.** Built by me for a real internal workflow. Company names, contacts, branding and data have been replaced with placeholders ("Acme", example domains, sample data).
+
 Turns a supplier's tax invoice into a printed gate pass with a serial number
 that cannot be reused, skipped or edited — replacing the handwritten gate pass
 book at the warehouse door.
