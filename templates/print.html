@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ gate_pass.serial_no }} · Gate Pass</title>
+  <link rel="stylesheet" href="{{ static_url('css/print.css') }}">
+  <style>
+    /* margin: 0 on purpose. The browser prints its own header and footer —
+       document title, URL, page number, timestamp — into the page margin, so
+       leaving one there put four lines of chrome on every gate pass. With no
+       margin there is nowhere for them to go; the 7mm is padding inside
+       .sheet instead, so the printed geometry is unchanged. */
+    @page { size: {{ 'A5' if settings.paper_mode == 'a5' else 'A4 landscape' }}; margin: 0; }
+  </style>
+</head>
+{% from "_pass_card.html" import pass_card with context %}
+<body data-paper="{{ settings.paper_mode }}">
+  {# The end of the working flow: upload -> print -> register. The onward step
+     is a button rather than a link in the corner, because after printing there
+     IS a next thing to do and the operator should not have to look for it. #}
+  <div class="no-print toolbar">
+    <button class="tb-primary" onclick="window.print()">Print</button>
+    <span class="tb-serial">{{ gate_pass.serial_no }}</span>
+    <span class="tb-sep">·</span>
+    <span class="tb-meta">{{ gate_pass.customer_name }} — {{ gate_pass.invoice_no }}</span>
+    <span class="tb-done" id="printed-note" hidden>Printed</span>
+    <span class="tb-spacer"></span>
+    <a class="tb-next" id="to-register" href="{{ url_for('register') }}">Done &rarr; Register</a>
+    <a href="{{ url_for('upload') }}">New Gate Pass</a>
+  </div>
+
+  <script>
+    // Once the sheet has actually gone to the printer, say so and make the way
+    // onward the obvious thing on screen. The pass is already issued and in the
+    // register either way — this only marks where the operator has got to.
+    window.addEventListener("afterprint", () => {
+      document.getElementById("printed-note").hidden = false;
+      document.getElementById("to-register").classList.add("ready");
+      // Tell the register this one reached paper. afterprint rather than the
+      // button's click: the click only opens the dialog, which people cancel.
+      // Fire and forget — a failed fetch must never interrupt somebody who has
+      // just printed, and the worst case is a pass that shows as unprinted
+      // when it is not, which the next print corrects.
+      fetch("{{ url_for('mark_gate_pass_printed', gate_pass_id=gate_pass.id) }}",
+            {method: "POST", headers: {"X-Requested-With": "fetch"}})
+        .catch(() => {});
+    });
+  </script>
+
+
+  {# One sheet per page. On A4 each sheet still carries two identical copies
+     side by side to be cut apart, so a 2-page pass prints 2 sheets = 2 copies
+     of each page. #}
+  {% for page_items in pages %}
+    <div class="sheet {{ 'single' if settings.paper_mode == 'a5' else 'double' }}">
+      {{ pass_card(gate_pass, page_items, loop.index, pages|length) }}
+      {% if settings.paper_mode != 'a5' %}
+        <div class="cut-line"></div>
+        {{ pass_card(gate_pass, page_items, loop.index, pages|length) }}
+      {% endif %}
+    </div>
+  {% endfor %}
+</body>
+</html>

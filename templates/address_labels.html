@@ -1,0 +1,540 @@
+{% extends "base.html" %}
+{% block title %}Address Labels{% endblock %}
+
+{% block head %}
+  <style>
+    /* The page IS the A4 sheet, as the label Word file's is. margin: 0 for
+       the reason every printed page here has none: the browser prints its own
+       title, URL and date into whatever margin the page leaves. The sheet's
+       half inch is inside .al-print-sheet instead. */
+    @page { size: A4; margin: 0; }
+  </style>
+{% endblock %}
+
+{% block content %}
+  {% from "_icons.html" import icon %}
+  {# Everything on screen. None of it goes to the printer: only #al-print. #}
+  <div class="no-print">
+  <div class="page-head page-head-split">
+    <h1>Address Labels</h1>
+    {# For a scan, or a customer with no invoice to hand: the same card, typed. #}
+    <button type="button" class="button" id="add-typed">{{ icon("plus") }} Type an address</button>
+  </div>
+
+  <p class="hint al-intro">
+    Upload invoices and the Ship To address is read off each one, laid out like
+    the label sheet &mdash; &ldquo;To&rdquo; over each address, two across and six down an
+    A4 page, each in a light box to cut along. Spaces left on the last sheet get
+    our From address. Check it, say how many copies, and print. Nothing is
+    saved.
+  </p>
+
+  <label class="dropzone al-dropzone" id="dropzone" for="invoice">
+    <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"
+         stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+         stroke-linejoin="round">
+      <path d="M16.5 17.5h1.75a3.75 3.75 0 0 0 .43-7.475 6 6 0 0 0-11.6-1.94A4.5 4.5 0 0 0 6.5 17.5h1"/>
+      <path d="M12 12v8"/>
+      <path d="m8.75 15.25 3.25-3.25 3.25 3.25"/>
+    </svg>
+    <div class="dropzone-title">Drag &amp; drop invoice PDFs or click to browse</div>
+    <div class="dropzone-sub">One invoice for a sheet of its address, or several to put every address on one sheet</div>
+    <input type="file" id="invoice" accept="application/pdf" multiple>
+  </label>
+
+  <p class="al-status" id="al-status" role="status" aria-live="polite" hidden></p>
+
+  <div class="al-cards" id="al-cards"></div>
+
+  {# A run shorter than a sheet would waste the rest of it; the office fills
+     those spaces with its own From address, so the page does too. On by
+     default; what is typed here is remembered by this browser. #}
+  <div class="card al-sender" id="al-sender" hidden>
+    <label class="checkbox al-fill">
+      <input type="checkbox" id="fill-sender" checked>
+      <span>Fill the empty spaces on the last sheet with our From address</span>
+    </label>
+    <div class="al-sender-body" id="sender-body">
+      <div class="al-to" aria-hidden="true">From</div>
+      <textarea class="al-lines" id="sender-lines" rows="6" spellcheck="false" autocomplete="off"
+                aria-label="From address">{{ sender_lines|join("\n") }}</textarea>
+      <button type="button" class="link-button al-sender-reset" id="sender-reset" hidden>Back to Acme Exports's address</button>
+    </div>
+  </div>
+
+  <div class="card al-footer" id="al-footer" hidden>
+    <p class="al-problem" id="al-problem" role="alert" hidden></p>
+    <div class="al-footer-row">
+      <div class="al-summary" id="al-summary"></div>
+      {# Still offered, quietly: the same sheet as an editable Word file, for
+         the odd label that needs changing after the fact. #}
+      <button type="button" class="quiet" id="download"
+              title="The same sheet as an editable Word file">{{ icon("download") }} Word file</button>
+      <button type="button" class="primary big" id="print">{{ icon("printer") }} Print</button>
+    </div>
+    <p class="hint al-print-hint">Prints on A4. In the print dialog keep Scale at 100%, not &ldquo;Fit to page&rdquo;.</p>
+  </div>
+
+  <section class="al-preview" id="al-preview" hidden>
+    <h2 class="section-title">How the sheet will print</h2>
+    <div class="al-sheets" id="al-sheets"></div>
+  </section>
+  </div>
+
+  {# The sheets the printer gets, full size. Built only when Print is pressed,
+     and laid out off screen rather than hidden: each label's type size is
+     found by measuring it. #}
+  <div class="al-print" id="al-print" aria-hidden="true"></div>
+
+  {# One card per address. Built from this template so the markup lives in
+     the markup, not in strings inside the script. #}
+  <template id="card-template">
+    <article class="card al-card">
+      <header class="al-card-head">
+        <div class="al-card-title">
+          <strong class="al-name"></strong>
+          <span class="al-file"></span>
+        </div>
+        <span class="pill al-source" hidden></span>
+        <button type="button" class="link-button al-swap" hidden></button>
+        <button type="button" class="link-button al-remove">Remove</button>
+      </header>
+      <p class="al-note" hidden></p>
+      <div class="al-card-body">
+        <div class="al-address">
+          <label>Address <span class="al-label-aside">&mdash; one line on the label per line here</span></label>
+          <div class="al-to" aria-hidden="true">To</div>
+          <textarea class="al-lines" rows="5" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+        <div class="al-copies-field">
+          <label>How many copies?</label>
+          <input type="number" class="al-copies" min="1" max="{{ max_copies }}" step="1" inputmode="numeric">
+          <p class="hint al-copies-hint"></p>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script>
+    const PER_SHEET = {{ per_sheet }};
+    const MAX_COPIES = {{ max_copies }};
+    const MAX_LABELS = {{ max_labels }};
+    const READ_URL = "{{ url_for('address_labels_read') }}";
+    const WORD_URL = "{{ url_for('address_labels_word') }}";
+    const DEFAULT_SENDER = {{ sender_lines|list|tojson }};
+    // As many at once as the upload page reads: past the server's workers the
+    // rest only queue, each holding a PDF in memory while it waits.
+    const CONCURRENT_READS = 4;
+    // Fifty sheets is the most a file can hold; drawing them all would only
+    // make the page slow. The first few say what the layout is.
+    const PREVIEW_SHEETS = 4;
+
+    const zone = document.getElementById("dropzone");
+    const input = document.getElementById("invoice");
+    const list = document.getElementById("al-cards");
+    const footer = document.getElementById("al-footer");
+    const summary = document.getElementById("al-summary");
+    const problem = document.getElementById("al-problem");
+    const statusLine = document.getElementById("al-status");
+    const preview = document.getElementById("al-preview");
+    const sheetsEl = document.getElementById("al-sheets");
+    const downloadBtn = document.getElementById("download");
+    const printBtn = document.getElementById("print");
+    const printArea = document.getElementById("al-print");
+    const template = document.getElementById("card-template");
+    const senderCard = document.getElementById("al-sender");
+    const fillBox = document.getElementById("fill-sender");
+    const senderBody = document.getElementById("sender-body");
+    const senderText = document.getElementById("sender-lines");
+    const senderReset = document.getElementById("sender-reset");
+
+    // Remembered by this browser only, like the sticker page's receivers.
+    // Storage can be missing or refuse (a private window); the page then just
+    // starts from Acme Exports's address with filling on.
+    const STORE_FILL = "addresslabels.fill";
+    const STORE_SENDER = "addresslabels.sender";
+    function remembered(key) {
+      try { return localStorage.getItem(key); } catch (_) { return null; }
+    }
+    function remember(key, value) {
+      try { localStorage.setItem(key, value); } catch (_) { /* not kept, still works */ }
+    }
+
+    const cards = [];
+    const queue = [];
+    let reading = 0;
+
+    function say(text) {
+      statusLine.hidden = !text;
+      statusLine.textContent = text || "";
+    }
+
+    function textLines(textarea) {
+      const out = textarea.value.split("\n").map((line) => line.replace(/\s+$/, ""));
+      while (out.length && !out[out.length - 1]) out.pop();
+      while (out.length && !out[0]) out.shift();
+      return out;
+    }
+
+    function lines(card) {
+      return textLines(card.lines);
+    }
+
+    // Empty means a full sheet when there is one address — "how many copies,
+    // else a full sheet" — and one each when several are going on one sheet.
+    function copies(card) {
+      const raw = card.copies.value.trim();
+      if (raw === "") return cards.length === 1 ? PER_SHEET : 1;
+      const n = Number(raw);
+      return Number.isInteger(n) ? n : NaN;
+    }
+
+    function title(card) {
+      return card.name.textContent || "this address";
+    }
+
+    function fitRows(card) {
+      card.lines.rows = Math.min(Math.max(lines(card).length, 4), 10);
+    }
+
+    function addCard({ name = "", file = "" } = {}) {
+      const el = template.content.firstElementChild.cloneNode(true);
+      const card = {
+        el,
+        alt: null,
+        source: "",
+        busy: false,
+        name: el.querySelector(".al-name"),
+        file: el.querySelector(".al-file"),
+        sourceEl: el.querySelector(".al-source"),
+        swap: el.querySelector(".al-swap"),
+        note: el.querySelector(".al-note"),
+        lines: el.querySelector(".al-lines"),
+        copies: el.querySelector(".al-copies"),
+        hint: el.querySelector(".al-copies-hint"),
+      };
+      card.name.textContent = name;
+      card.file.textContent = file;
+      el.querySelector(".al-remove").addEventListener("click", () => {
+        cards.splice(cards.indexOf(card), 1);
+        el.remove();
+        refresh();
+      });
+      card.swap.addEventListener("click", () => {
+        // Swapped, not replaced: an edit made to one is still there on the
+        // way back.
+        const current = { source: card.source, lines: lines(card) };
+        setLines(card, card.alt.lines);
+        setSource(card, card.alt.source);
+        card.alt = current;
+        setSwap(card);
+        refresh();
+      });
+      card.lines.addEventListener("input", () => { fitRows(card); refresh(); });
+      card.copies.addEventListener("input", refresh);
+      cards.push(card);
+      list.appendChild(el);
+      return card;
+    }
+
+    function setLines(card, values) {
+      card.lines.value = (values || []).join("\n");
+      fitRows(card);
+    }
+
+    function setSource(card, source) {
+      card.source = source || "";
+      card.sourceEl.hidden = !card.source;
+      card.sourceEl.textContent = card.source;
+    }
+
+    function setSwap(card) {
+      card.swap.hidden = !card.alt;
+      if (card.alt) card.swap.textContent = `Use ${card.alt.source} instead`;
+    }
+
+    function setNote(card, text) {
+      card.note.hidden = !text;
+      card.note.textContent = text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+    }
+
+    function setBusy(card, busy) {
+      card.busy = busy;
+      card.el.classList.toggle("is-reading", busy);
+      card.lines.disabled = busy;
+      if (busy) card.lines.placeholder = "Reading the invoice…";
+      else card.lines.placeholder = "M/S CUSTOMER NAME\nAddress line\nCity-PIN-State\nPh: number";
+    }
+
+    function addFiles(files) {
+      const skipped = [];
+      for (const file of files) {
+        if (!file.name.toLowerCase().endsWith(".pdf")) { skipped.push(file.name); continue; }
+        const card = addCard({ name: file.name.replace(/\.pdf$/i, ""), file: file.name });
+        setBusy(card, true);
+        queue.push({ card, file });
+      }
+      say(skipped.length ? `Not a PDF, so not read: ${skipped.join(", ")}` : "");
+      refresh();
+      for (let i = reading; i < CONCURRENT_READS; i++) readNext();
+    }
+
+    async function readNext() {
+      const job = queue.shift();
+      if (!job) return;
+      reading++;
+      const { card, file } = job;
+      const body = new FormData();
+      body.append("invoice", file);
+      try {
+        const res = await fetch(READ_URL, { method: "POST", body });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "could not be read");
+        if (data.invoice_no) card.name.textContent = data.invoice_no;
+        setLines(card, data.lines);
+        setSource(card, data.source);
+        card.alt = data.alternative;
+        setSwap(card);
+        const notes = [...data.notes];
+        if (data.alternative) notes.push(`the ${data.alternative.source} address is different — the label uses the ${data.source} one.`);
+        setNote(card, notes.join(" "));
+      } catch (err) {
+        setNote(card, `this invoice could not be read (${err.message}). Type the address in, or remove it.`);
+      }
+      setBusy(card, false);
+      reading--;
+      refresh();
+      readNext();
+    }
+
+    // What would go to the server, or the sentence saying why not.
+    function collect() {
+      if (!cards.length) return { error: "Upload an invoice or type an address first." };
+      if (cards.some((card) => card.busy)) return { error: "Wait for the invoices to finish reading." };
+      const labels = [];
+      let total = 0;
+      for (const card of cards) {
+        const text = lines(card);
+        if (!text.length) return { error: `The address for ${title(card)} is empty — type it in or remove it.`, card };
+        if (text.length > 20 || text.some((line) => line.length > 200)) {
+          return { error: `The address for ${title(card)} is too long for one label.`, card };
+        }
+        const n = copies(card);
+        if (!(n >= 1 && n <= MAX_COPIES)) {
+          return { error: `Copies for ${title(card)} must be a number from 1 to ${MAX_COPIES}.`, card };
+        }
+        total += n;
+        labels.push({ lines: text, copies: n });
+      }
+      if (total > MAX_LABELS) return { error: `That is ${total} labels — one file holds at most ${MAX_LABELS}.` };
+      let sender = null;
+      if (fillBox.checked) {
+        sender = textLines(senderText);
+        if (!sender.length) {
+          return { error: "The From address is empty — type it in, or untick filling the empty spaces." };
+        }
+        if (sender.length > 20 || sender.some((line) => line.length > 200)) {
+          return { error: "The From address is too long for one label." };
+        }
+      }
+      const fills = sender ? (PER_SHEET - total % PER_SHEET) % PER_SHEET : 0;
+      return { labels, total, sender, fills };
+    }
+
+    function refresh() {
+      footer.hidden = cards.length === 0;
+      senderCard.hidden = cards.length === 0;
+      senderBody.hidden = !fillBox.checked;
+      senderReset.hidden = textLines(senderText).join("\n") === DEFAULT_SENDER.join("\n");
+      for (const card of cards) {
+        card.copies.placeholder = cards.length === 1 ? `Full sheet (${PER_SHEET})` : "1";
+        card.hint.textContent = cards.length === 1
+          ? "Leave empty to fill the sheet."
+          : "Leave empty for one label.";
+      }
+      problem.hidden = true;
+      const result = collect();
+      if (result.labels) {
+        const sheets = Math.ceil(result.total / PER_SHEET);
+        const spare = sheets * PER_SHEET - result.total - result.fills;
+        summary.innerHTML = "";
+        const strong = document.createElement("strong");
+        strong.textContent = `${result.total} label${result.total === 1 ? "" : "s"}`;
+        summary.append(strong,
+          result.fills ? ` + ${result.fills} From label${result.fills === 1 ? "" : "s"}` : "",
+          ` on ${sheets} sheet${sheets === 1 ? "" : "s"}`
+          + (spare ? ` — ${spare} space${spare === 1 ? "" : "s"} left on the last` : " — every space used"));
+      } else {
+        summary.textContent = "";
+      }
+      drawPreview(result.labels ? flatten(result) : []);
+    }
+
+    // One entry per printed label, in sheet order: each address as many times
+    // as its copies, then the From labels that fill the last sheet.
+    function flatten(result) {
+      const flat = [];
+      for (const label of result.labels) {
+        for (let i = 0; i < label.copies; i++) flat.push({ heading: "To", lines: label.lines });
+      }
+      for (let i = 0; i < result.fills; i++) flat.push({ heading: "From", lines: result.sender });
+      return flat;
+    }
+
+    function drawPreview(flat) {
+      preview.hidden = flat.length === 0;
+      sheetsEl.innerHTML = "";
+      const sheets = Math.ceil(flat.length / PER_SHEET);
+      for (let s = 0; s < Math.min(sheets, PREVIEW_SHEETS); s++) {
+        const sheet = document.createElement("div");
+        sheet.className = "al-sheet";
+        sheet.setAttribute("aria-label", `Sheet ${s + 1} of ${sheets}`);
+        for (let i = s * PER_SHEET; i < (s + 1) * PER_SHEET; i++) {
+          const cell = document.createElement("div");
+          cell.className = "al-sheet-label";
+          if (i < flat.length) cell.textContent = [flat[i].heading, ...flat[i].lines].join("\n");
+          sheet.appendChild(cell);
+        }
+        const wrap = document.createElement("figure");
+        wrap.className = "al-sheet-wrap";
+        const caption = document.createElement("figcaption");
+        caption.textContent = `Sheet ${s + 1} of ${sheets}`;
+        wrap.append(sheet, caption);
+        sheetsEl.appendChild(wrap);
+      }
+      if (sheets > PREVIEW_SHEETS) {
+        const more = document.createElement("p");
+        more.className = "hint";
+        more.textContent = `…and ${sheets - PREVIEW_SHEETS} more sheet${sheets - PREVIEW_SHEETS === 1 ? "" : "s"} like these.`;
+        sheetsEl.appendChild(more);
+      }
+    }
+
+    function showProblem(text, card) {
+      problem.textContent = text;
+      problem.hidden = false;
+      if (card) {
+        card.el.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.lines.focus({ preventScroll: true });
+      }
+    }
+
+    // Type sizes tried for each label, largest first: 13pt for a customer and
+    // 12pt for the From address, as the Word file and the office's own sheets
+    // print them, smaller only when a long address would overflow its box.
+    const SIZES = { To: [13, 12, 11, 10, 9, 8], From: [12, 11, 10, 9, 8] };
+
+    function buildPrint(flat) {
+      printArea.innerHTML = "";
+      for (let s = 0; s < flat.length; s += PER_SHEET) {
+        const sheet = document.createElement("div");
+        sheet.className = "al-print-sheet";
+        for (let i = s; i < s + PER_SHEET; i++) {
+          const cell = document.createElement("div");
+          cell.className = "al-print-label";
+          if (i < flat.length) {
+            const text = document.createElement("div");
+            text.className = "al-print-text";
+            text.dataset.heading = flat[i].heading;
+            text.textContent = [flat[i].heading, ...flat[i].lines].join("\n");
+            cell.appendChild(text);
+          }
+          sheet.appendChild(cell);
+        }
+        printArea.appendChild(sheet);
+      }
+      for (const text of printArea.querySelectorAll(".al-print-text")) fitLabel(text);
+    }
+
+    // Measured, not estimated: the printer gets whatever font this computer
+    // has (Aptos, else Calibri, else Segoe UI), and only the browser knows how
+    // tall a label comes out in it.
+    function fitLabel(text) {
+      const cell = text.parentElement;
+      const style = getComputedStyle(cell);
+      const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      for (const size of SIZES[text.dataset.heading] || SIZES.To) {
+        text.style.fontSize = `${size}pt`;
+        if (text.scrollHeight <= room) return;
+      }
+    }
+
+    printBtn.addEventListener("click", () => {
+      const result = collect();
+      if (result.error) { showProblem(result.error, result.card); return; }
+      const flat = flatten(result);
+      buildPrint(flat);
+      const sheets = Math.ceil(flat.length / PER_SHEET);
+      say(`${sheets} A4 sheet${sheets === 1 ? "" : "s"} sent to the print dialog.`);
+      window.print();
+    });
+
+    downloadBtn.addEventListener("click", async () => {
+      const result = collect();
+      if (result.error) { showProblem(result.error, result.card); return; }
+      downloadBtn.disabled = true;
+      const body = new FormData();
+      body.append("labels", JSON.stringify(result.labels));
+      if (result.sender) body.append("sender", JSON.stringify(result.sender));
+      try {
+        const res = await fetch(WORD_URL, { method: "POST", body });
+        if (!res.ok) {
+          let message = "The Word file could not be made.";
+          try { message = (await res.json()).error || message; } catch (_) { /* not JSON */ }
+          throw new Error(message);
+        }
+        const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+        const name = match ? match[1] : "Address labels.docx";
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        say(`Downloaded ${name} — open it in Word to print. Every label can still be edited there.`);
+      } catch (err) {
+        showProblem(err.message);
+      }
+      downloadBtn.disabled = false;
+    });
+
+    if (remembered(STORE_FILL) === "0") fillBox.checked = false;
+    if (remembered(STORE_SENDER)) senderText.value = remembered(STORE_SENDER);
+    senderText.rows = Math.min(Math.max(textLines(senderText).length, 4), 10);
+    fillBox.addEventListener("change", () => {
+      remember(STORE_FILL, fillBox.checked ? "1" : "0");
+      refresh();
+    });
+    senderText.addEventListener("input", () => {
+      remember(STORE_SENDER, senderText.value);
+      refresh();
+    });
+    senderReset.addEventListener("click", () => {
+      senderText.value = DEFAULT_SENDER.join("\n");
+      remember(STORE_SENDER, senderText.value);
+      refresh();
+    });
+
+    document.getElementById("add-typed").addEventListener("click", () => {
+      const card = addCard({ name: "Typed address" });
+      setBusy(card, false);
+      refresh();
+      card.lines.focus();
+    });
+
+    input.addEventListener("change", () => {
+      addFiles(input.files);
+      input.value = "";   // so picking the same file again still registers
+    });
+
+    ["dragenter", "dragover"].forEach((evt) =>
+      zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.add("dragover"); }));
+    ["dragleave", "drop"].forEach((evt) =>
+      zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.remove("dragover"); }));
+    zone.addEventListener("drop", (e) => {
+      if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    });
+  </script>
+{% endblock %}

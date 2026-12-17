@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Gate Pass{% endblock %} · Acme Gate Pass</title>
+  <link rel="stylesheet" href="{{ static_url('css/style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎫</text></svg>">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('upload') }}">
+      <span class="brand-lockup">
+        {# The lockup is one PNG, so the fan cannot be selected inside it the
+           way a path in an SVG could. It is split into two images instead: the
+           wordmark with the fan erased, and the fan on its own square canvas
+           centred on its hub. Same artwork, same size, same position — only the
+           fan can now be turned. #}
+        <img class="brand-logo" src="{{ url_for('static', filename='img/acme-wordmark.png') }}"
+             alt="Acme">
+        <img class="fan-blade" src="{{ url_for('static', filename='img/acme-fan.png') }}"
+             alt="" aria-hidden="true">
+      </span>
+      <span class="brand-sub">gate pass</span>
+    </a>
+    {% from "_icons.html" import icon %}
+    <nav>
+      {# The app chooser is a step before either app, so it shows none of Gate
+         Pass's pages -- only whose session it is. #}
+      {% if request.endpoint != 'select_app' %}
+      <a href="{{ url_for('upload') }}" {% if active == 'upload' %}class="active"{% endif %}>{{ icon("file-text") }}<span>New Gate Pass</span></a>
+      {# Drafts is optional. Without the permission an upload goes straight to a
+         printed pass, so there is no draft list to show. #}
+      {% if can('can_review_drafts') %}
+        <a href="{{ url_for('drafts') }}" {% if active == 'drafts' %}class="active"{% endif %}>{{ icon("file-edit") }}<span>Drafts</span></a>
+      {% endif %}
+      <a href="{{ url_for('register') }}" {% if active == 'register' %}class="active"{% endif %}>{{ icon("monitor") }}<span>Register</span></a>
+      {# Hidden without the permission, and the route enforces the same thing
+         — hiding a link is a courtesy, not the control. #}
+      {% if can('can_print_stickers') %}
+        <a href="{{ url_for('print_stickers') }}" {% if active == 'stickers' %}class="active"{% endif %}>{{ icon("printer") }}<span>Stickers</span></a>
+      {% endif %}
+      {% if can('can_print_address_labels') %}
+        <a href="{{ url_for('address_labels_page') }}" {% if active == 'address_labels' %}class="active"{% endif %}>{{ icon("map-pin") }}<span>Address Labels</span></a>
+      {% endif %}
+      {% if current_user and current_user.permissions.has_mailstream_access %}
+        <a href="{{ url_for('select_app') }}"
+           title="Switch between Gate Pass and MailStream Logistics">
+          <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Apps</span></a>
+      {% endif %}
+      {% endif %}
+      {% if current_user %}
+        <span class="nav-divider"></span>
+        {# Reports, Settings and User are occasional, admin-side pages, so they
+           live in the profile menu rather than as tabs beside the everyday
+           ones. Each follows its own permission; the routes enforce the same
+           thing, so hiding a link is a courtesy rather than the control.
+           <details> opens and closes without script; the script below only
+           closes it on a click elsewhere or Escape. #}
+        {% set name_parts = current_user.display_name.split() %}
+        {% set in_menu = active in ('reports', 'settings', 'people') %}
+        <details class="profile-menu">
+          <summary class="profile-button{% if in_menu %} is-active{% endif %}"
+                   title="Printed as 'Prepared by' on passes you issue"
+                   aria-label="Account menu for {{ current_user.display_name }}">
+            <span class="avatar" aria-hidden="true">{{ (name_parts[0][:1] ~ (name_parts[1][:1] if name_parts|length > 1 else ''))|upper }}</span>
+            <span class="who">{{ current_user.display_name }}</span>
+            {% if pending_count %}<span class="count-badge" title="{{ pending_count }} waiting for approval">{{ pending_count }}</span>{% endif %}
+            {{ icon("chevron-down", 14) }}
+          </summary>
+          <div class="profile-panel">
+            <div class="profile-head">
+              <span class="avatar avatar-lg" aria-hidden="true">{{ (name_parts[0][:1] ~ (name_parts[1][:1] if name_parts|length > 1 else ''))|upper }}</span>
+              <span class="profile-id">
+                <strong>{{ current_user.display_name }}</strong>
+                <span>{{ current_user.username }} · {{ 'Admin' if current_user.is_admin else 'Staff' }}</span>
+              </span>
+            </div>
+            {% if can('can_export_reports') or can('can_access_settings') or can('can_manage_people') %}
+            <div class="profile-links">
+              {% if can('can_export_reports') %}
+                <a href="{{ url_for('reports') }}" {% if active == 'reports' %}class="active"{% endif %}>{{ icon("bar-chart-2") }}<span>Reports</span></a>
+              {% endif %}
+              {% if can('can_access_settings') %}
+                <a href="{{ url_for('settings') }}" {% if active == 'settings' %}class="active"{% endif %}>{{ icon("settings") }}<span>Settings</span></a>
+              {% endif %}
+              {% if can('can_manage_people') %}
+                <a href="{{ url_for('people') }}" {% if active == 'people' %}class="active"{% endif %}>
+                  {{ icon("users") }}<span>User</span>{% if pending_count %}<span class="count-badge">{{ pending_count }}</span>{% endif %}
+                </a>
+              {% endif %}
+            </div>
+            {% endif %}
+            <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+              <button type="submit">{{ icon("log-out") }}<span>Sign out</span></button>
+            </form>
+          </div>
+        </details>
+      {% endif %}
+    </nav>
+  </header>
+  <script>
+    // The profile menu closes on a click anywhere else, and on Escape.
+    (function () {
+      const menu = document.querySelector(".profile-menu");
+      if (!menu) return;
+      document.addEventListener("click", function (event) {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+      });
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && menu.open) {
+          menu.open = false;
+          menu.querySelector("summary").focus();
+        }
+      });
+    })();
+  </script>
+
+  <main class="container {% block container_class %}{% endblock %}">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul class="flashes">
+          {% for category, message in messages %}
+            <li class="{{ category }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

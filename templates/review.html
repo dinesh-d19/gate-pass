@@ -1,0 +1,270 @@
+{% extends "base.html" %}
+{% block title %}Review Draft{% endblock %}
+{# Wide, because the document sits beside the form. Without the PDF panel this
+   is the same reading width as before — the column simply is not there. #}
+{% block container_class %}{{ 'container-wide' if has_document else '' }}{% endblock %}
+{% block content %}
+  {% with step = 2 %}{% include "_steps.html" %}{% endwith %}
+
+  <div class="page-head">
+    <h1>Check before issuing</h1>
+    <p class="hint">No gate pass number is used until you press <strong>Issue Gate Pass</strong>.
+      Saving and coming back later won't burn a number.</p>
+  </div>
+
+  <div class="notice info" id="page-note" hidden></div>
+
+  {% if draft.parse_notes %}
+    <div class="notice">
+      <span class="notice-icon">⚠</span>
+      <span>{{ draft.parse_notes }}</span>
+    </div>
+  {% endif %}
+
+  {# A field the invoice actually yielded is shown as text, not as a locked
+     input: a greyed-out box invites people to try to type in it. Only what the
+     parser could not read is offered as a box to fill. Enforced server-side in
+     _fill_blanks_only() — this macro is the courtesy, not the control. #}
+  {% macro field(name, label, value, placeholder="", required=False, note="", multiline=False) %}
+    <div class="field">
+      <label for="{{ name }}">{{ label }}{% if note %}
+        <span style="text-transform:none;letter-spacing:0">{{ note }}</span>{% endif %}</label>
+      {% if value and not may_edit %}
+        <p class="read-field" title="Read from the invoice">{{ value }}</p>
+      {% elif multiline %}
+        {# A textarea, not an input: remarks run to more than one line often
+           enough that a single-line box silently hides the end of them. Shift
+           and Enter inserts a real newline, which the printed pass renders as
+           a line break. #}
+        <textarea id="{{ name }}" name="{{ name }}" rows="2"
+                  class="multiline{% if not required %} is-optional{% endif %}"
+                  placeholder="{{ placeholder }}"
+                  {% if required %}required{% endif %}>{{ value }}</textarea>
+      {% else %}
+        <input type="text" id="{{ name }}" name="{{ name }}" value="{{ value }}"
+               placeholder="{{ placeholder }}" {% if required %}required{% else %}class="is-optional"{% endif %}>
+      {% endif %}
+    </div>
+  {% endmacro %}
+
+  {% if has_document %}
+    <div class="review-split" id="review-split">
+  {% endif %}
+
+  <form method="post" id="review-form" class="card">
+    {% if not may_edit %}
+      <p class="hint" style="margin-top:0">
+        What the invoice was read as saying is fixed. Anything it could not be
+        read for is yours to fill in below, then issue.
+      </p>
+    {% endif %}
+    <div class="grid-2">
+      {{ field("supplier_name", "From", draft.supplier_name, "Supplier name", True) }}
+      {{ field("customer_name", "Customer", draft.customer_name,
+               "Who the goods are going to", True) }}
+      {{ field("invoice_no", "Document No", draft.invoice_no, "", True) }}
+      {{ field("invoice_date", "Date", draft.invoice_date, "DD-MM-YYYY", True) }}
+      {# Neither of these is ever parsed from the invoice, so both are always
+         boxes — _fill_blanks_only leaves them alone for the same reason. #}
+      {{ field("vehicle_no", "Vehicle No", draft.vehicle_no, "KA 01 AB 1234",
+               False, "(optional)") }}
+      {{ field("remarks", "Remarks", draft.remarks, "Anything to note about this consignment",
+               False, "(optional)", multiline=True) }}
+    </div>
+
+    <div class="table-wrap">
+      <table class="items-editor" id="items-table">
+        <thead>
+          <tr>
+            <th>Sl No.</th>
+            <th>Item</th>
+            <th>Quantity</th>
+            <th>No. of Cartons <span class="col-note">optional — written by hand</span></th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {# Nothing parsed (a scan, or an unknown supplier format) still gets one
+             empty row, so the operator can start typing without hunting for a button. #}
+          {# Same rule as the fields above, per cell: a name or quantity the
+             invoice yielded is shown as text, a blank one as a box to fill.
+             Rows can only be added or removed where the parser found no items
+             at all — otherwise the list IS the invoice's list. #}
+          {% for item in draft['items'] or [{'item_name': '', 'quantity': '', 'cartons': ''}] %}
+          <tr>
+            <td class="sl-no">{{ loop.index }}</td>
+            {% for cell, placeholder in (('item_name', 'Item name'), ('quantity', ''), ('cartons', '')) %}
+              <td class="{{ {'quantity': 'col-qty-cell', 'cartons': 'col-ctn-cell'}.get(cell, '') }}">
+                {% if item[cell] and not may_edit %}
+                  <span class="read-cell" title="Read from the invoice">{{ item[cell] }}</span>
+                  {# Posted anyway so the row keeps its shape; the server takes
+                     the stored value regardless of what arrives. #}
+                  <input type="hidden" name="{{ cell }}" value="{{ item[cell] }}">
+                {% else %}
+                  <input type="text" name="{{ cell }}" value="{{ item[cell] }}"
+                         placeholder="{{ placeholder }}">
+                {% endif %}
+              </td>
+            {% endfor %}
+            <td class="col-act-cell">
+              {% if may_edit or not draft['items'] %}
+                <button type="button" class="remove-row" title="Remove row" aria-label="Remove row">&times;</button>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="item-actions">
+      {% if may_edit or not draft['items'] %}
+        <button type="button" id="add-row">+ Add item</button>
+      {% endif %}
+      <span class="hint" id="row-count"></span>
+      {# Running totals, so a miscount is caught while the invoice is still on
+         the desk rather than after a number has been spent on it. Display
+         only: nothing here is posted, and the server derives the totals from
+         the item rows it actually stores. #}
+      <span class="hint running-totals">
+        Total Qty <strong id="total-qty-display">0</strong>
+        <span class="totals-sep"></span>
+        Total Cartons <strong id="total-cartons-display">0</strong>
+      </span>
+      <span class="hint">Cartons can be left blank — the column prints empty to be filled in by hand.</span>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" name="action" value="issue" class="primary">Issue Gate Pass</button>
+      <button type="submit" name="action" value="save">Save Draft</button>
+      <span class="spacer"></span>
+      <button type="submit" formaction="{{ url_for('delete_draft', draft_id=draft.id) }}"
+              formnovalidate class="danger"
+              onclick="return confirm('Discard this draft? No gate pass number has been used, so nothing is lost from the register.');">
+        Discard
+      </button>
+    </div>
+  </form>
+
+  {% if has_document %}
+      {# The document the fields were read from, beside the fields. An
+         extraction error is obvious against the original and invisible
+         without it — a wrong quantity looks exactly like a right one until
+         you can see the invoice.
+
+         An <iframe> rather than a rendering library: every browser in this
+         office already has a PDF viewer, and shipping one would be a megabyte
+         of JavaScript to show a file the browser can already open. #}
+      <aside class="review-document card" id="review-document">
+        <div class="document-head">
+          <span>Original document</span>
+          <span>
+            {% if document_pages > 1 %}
+              {# Only when there is more than one page. A single-page invoice —
+                 which is nearly all of them — gets no controls to ignore. #}
+              <button type="button" class="link-button" id="page-prev" aria-label="Previous page">&lsaquo;</button>
+              <span class="page-indicator"><span id="page-now">1</span> / {{ document_pages }}</span>
+              <button type="button" class="link-button" id="page-next" aria-label="Next page">&rsaquo;</button>
+            {% endif %}
+            <a href="{{ url_for('uploaded_invoice', relpath=draft.invoice_pdf_path) }}"
+               target="_blank" rel="noopener">Open full size</a>
+            <button type="button" id="hide-document" class="link-button">Hide</button>
+          </span>
+        </div>
+        {# An IMAGE of the page, not the PDF itself.
+
+           An embedded PDF is not one thing: it is whatever viewer the browser
+           ships. Chromium draws a dark reader with a thumbnail sidebar and a
+           toolbar, Firefox draws a clean light page edge to edge — same file,
+           same markup, two different screens, and Chromium's is the wrong
+           shape for a panel beside a form. Forcing agreement the other way
+           means shipping PDF.js, which is 3.3 MB.
+
+           A PNG cannot disagree with itself. 258 KB, rendered once on the
+           server and cached. "Open full size" above is still the real PDF for
+           anyone who wants to select text or zoom properly. #}
+        <div class="document-viewport">
+          <img class="document-page" id="document-page"
+               src="{{ url_for('invoice_page_image', relpath=draft.invoice_pdf_path, number=1) }}"
+               alt="Page 1 of the uploaded invoice this draft was read from"
+               data-pages="{{ document_pages }}">
+        </div>
+      </aside>
+    </div>
+
+    <button type="button" id="show-document" class="button" hidden>
+      Show the original document
+    </button>
+  {% endif %}
+
+  <script src="{{ static_url('js/items-editor.js') }}"></script>
+  <script>
+    // Rows can only be added or removed where the parser found no items at
+    // all — otherwise the list IS the invoice's list, and the add button is
+    // not rendered. The module copes either way: it only binds what exists.
+    const editor = ItemsEditor.attach({
+      addButton: "#add-row",
+      rowCount: "#row-count",
+      pageNote: "#page-note",
+      itemsPerPage: {{ items_per_page }},
+      guardUnsaved: true,
+    });
+
+    // Save Draft and Issue both submit, so the guard steps aside for them by
+    // itself. Discard navigates away on purpose after its own confirmation,
+    // and must not be challenged a second time.
+    document.querySelectorAll("button.danger, a.button.quiet").forEach((el) => {
+      el.addEventListener("click", () => editor.releaseGuard());
+    });
+
+    // Showing the document is a preference, not a setting: it belongs to this
+    // browser and nobody else's. localStorage can throw in a private window,
+    // so every touch of it is guarded — a page that fails to load because a
+    // preference could not be read would be a poor trade for a panel.
+    const split = document.getElementById("review-split");
+    if (split) {
+      const panel = document.getElementById("review-document");
+      const showButton = document.getElementById("show-document");
+      const KEY = "gatepass.reviewDocument";
+
+      function setShown(shown) {
+        panel.hidden = !shown;
+        split.classList.toggle("document-hidden", !shown);
+        showButton.hidden = shown;
+        try { localStorage.setItem(KEY, shown ? "1" : "0"); } catch (e) { /* fine */ }
+      }
+
+      let remembered = "1";
+      try { remembered = localStorage.getItem(KEY) ?? "1"; } catch (e) { /* fine */ }
+      setShown(remembered !== "0");
+
+      document.getElementById("hide-document").addEventListener("click", () => setShown(false));
+      showButton.addEventListener("click", () => setShown(true));
+
+      // Page controls, only rendered when the document has more than one page.
+      const image = document.getElementById("document-page");
+      const prev = document.getElementById("page-prev");
+      const next = document.getElementById("page-next");
+      if (image && prev && next) {
+        const pages = parseInt(image.dataset.pages, 10) || 1;
+        let page = 1;
+
+        function show(n) {
+          page = Math.min(Math.max(n, 1), pages);
+          // The URL differs only in its page number, so it is derived from the
+          // one the server already rendered rather than rebuilt from parts —
+          // no guessing at how the path is escaped.
+          image.src = image.src.replace(/\/page\/\d+\.png/, `/page/${page}.png`);
+          image.alt = `Page ${page} of the uploaded invoice this draft was read from`;
+          document.getElementById("page-now").textContent = page;
+          prev.disabled = page === 1;
+          next.disabled = page === pages;
+        }
+
+        prev.addEventListener("click", () => show(page - 1));
+        next.addEventListener("click", () => show(page + 1));
+        show(1);
+      }
+    }
+  </script>
+{% endblock %}

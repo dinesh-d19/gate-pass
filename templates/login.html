@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Acme Gate Pass</title>
+  <link rel="stylesheet" href="{{ static_url('css/style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎫</text></svg>">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <div class="login-brand">
+      <span class="brand-lockup">
+        {# The lockup is one PNG, so the fan cannot be selected inside it the
+           way a path in an SVG could. It is split into two images instead: the
+           wordmark with the fan erased, and the fan on its own square canvas
+           centred on its hub. Same artwork, same size, same position — only the
+           fan can now be turned. #}
+        <img class="brand-logo" src="{{ url_for('static', filename='img/acme-wordmark.png') }}"
+             alt="Acme">
+        <img class="fan-blade" src="{{ url_for('static', filename='img/acme-fan.png') }}"
+             alt="" aria-hidden="true">
+      </span>
+      <span class="brand-sub">gate pass</span>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul class="flashes">
+          {% for category, message in messages %}
+            <li class="{{ category }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
+    {% if no_users %}
+      <div class="notice">
+        <span class="notice-icon">⚠</span>
+        <span>No accounts exist yet. Create the first one on the office server with
+          <code>python3 manage_users.py add</code> — it becomes the admin, and every
+          account after that is created by an admin under People.</span>
+      </div>
+    {% endif %}
+
+    {% from "_icons.html" import icon %}
+    {# One card, two steps, after the workspace picker in the 21st catalog:
+       the password first, then -- for those who may also use MailStream --
+       the same card lists the apps to open. Everyone else goes straight into
+       Gate Pass after the password, as before. Colours are this app's own. #}
+    {% if step == "choose" %}
+    <div class="card login-card login-choose">
+      <div class="login-body">
+      <div class="login-top">
+        <span class="login-tile login-tile-avatar" aria-hidden="true">{% set parts = current_user.display_name.split() %}{{ (parts[0][:1] ~ (parts[1][:1] if parts|length > 1 else ''))|upper }}</span>
+        <span class="login-tag">{{ icon("lock", 12) }} Your apps</span>
+      </div>
+      <div class="login-head">
+        <h1>Where to, {{ current_user.display_name.split()[0] }}?</h1>
+        <p>Signed in as <strong>{{ current_user.display_name }}</strong>. Pick an app to open.</p>
+      </div>
+
+      <div class="app-pick" role="list">
+        <a class="app-option" role="listitem" href="{{ url_for('upload') }}" data-app="gatepass">
+          <span class="app-icon app-icon-gatepass" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 3v5h5M9 13h6M9 17h6"/></svg></span>
+          <span class="app-text">
+            <span class="app-name">Gate Pass <span class="last-used" hidden>Last used</span></span>
+            <span class="app-desc">Gate passes, register, stickers</span>
+          </span>
+          <span class="app-arrow" aria-hidden="true">{{ icon("arrow-right", 16) }}</span>
+        </a>
+        <form method="post" action="{{ url_for('sso_mailstream') }}" class="app-option-form" role="listitem">
+          <button type="submit" class="app-option" data-app="mailstream">
+            <span class="app-icon app-icon-mailstream" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
+                   stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="m22 7-10 5L2 7"/></svg></span>
+            <span class="app-text">
+              <span class="app-name">MailStream Logistics <span class="last-used" hidden>Last used</span></span>
+              <span class="app-desc">Dispatch mails to customers</span>
+            </span>
+            <span class="app-arrow" aria-hidden="true">{{ icon("arrow-right", 16) }}</span>
+          </button>
+        </form>
+      </div>
+
+      </div>
+      <div class="login-foot">
+        <form method="post" action="{{ url_for('logout') }}" class="inline-form">
+          <button type="submit" class="link-button">Not you? Sign out</button>
+        </form>
+      </div>
+    </div>
+    <script>
+      // The row clicked says it is opening, and this browser remembers which
+      // app it opened last -- the PC at the dispatch desk opens MailStream
+      // every day, so that row is marked.
+      (function () {
+        const KEY = "signin_app";
+        try {
+          const last = localStorage.getItem(KEY);
+          const row = last && document.querySelector(`.app-option[data-app="${last}"] .last-used`);
+          if (row) row.hidden = false;
+        } catch (e) { /* private window */ }
+        document.querySelectorAll(".app-option").forEach(function (option) {
+          option.addEventListener("click", function () {
+            try { localStorage.setItem(KEY, option.dataset.app); } catch (e) { /* private window */ }
+            document.querySelectorAll(".app-option").forEach((o) => o.classList.toggle("is-dimmed", o !== option));
+            option.classList.add("is-opening");
+            option.querySelector(".app-desc").textContent = "Opening…";
+          });
+        });
+      })();
+    </script>
+    {% else %}
+    <form method="post" class="card login-card">
+      <div class="login-body">
+      <div class="login-top">
+        <span class="login-tile" aria-hidden="true">
+          <img src="{{ url_for('static', filename='img/acme-fan.png') }}" alt=""></span>
+      </div>
+      <div class="login-head">
+        <h1>Sign in to Acme</h1>
+        <p>Enter your username and password, and we'll take you straight to your page.</p>
+      </div>
+      <div class="field">
+        <label for="username">Username</label>
+        <span class="input-with-icon">{{ icon("user", 16) }}
+          <input type="text" id="username" name="username" value="{{ username }}"
+                 placeholder="Your username" autocomplete="username" autocapitalize="none" autofocus required></span>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <span class="input-with-icon">{{ icon("lock", 16) }}
+          <input type="password" id="password" name="password"
+                 placeholder="Your password" autocomplete="current-password" required></span>
+      </div>
+      <button type="submit" class="primary login-submit">
+        <span>Sign in</span>{{ icon("arrow-right", 16) }}
+      </button>
+      </div>
+      <div class="login-foot">
+        <span>Forgot your password? An admin can set a new one.</span>
+      </div>
+    </form>
+    {% endif %}
+  </main>
+</body>
+</html>

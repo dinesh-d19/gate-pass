@@ -1,0 +1,1527 @@
+{% extends "base.html" %}
+{% block title %}SM Stickers{% endblock %}
+{# The sheet is wider than the reading width the form pages use. #}
+{% block container_class %}container-wide{% endblock %}
+
+{% block head %}
+  <style>
+    /* The starting value only — the Paper control rewrites this rule, and a
+       later <style> wins, so whatever is chosen there is what prints. This
+       stays as the sensible answer if the script never runs.
+
+       The page IS the sheet: 164 x 247mm of SM Express stationery, not A4
+       with the stationery somewhere on it. Stated as lengths rather than
+       `portrait` so that one millimetre in this stylesheet is one millimetre
+       on the paper — which is the whole game when printing into blanks that
+       are already there. (`size: 164mm 247mm portrait` is not valid CSS:
+       explicit lengths and an orientation keyword cannot be combined, and
+       portrait is implied by the width being the smaller of the two.)
+
+       margin: 0 for the same reason as the gate pass itself — the browser
+       prints its own header and footer (document title, URL, page number,
+       timestamp) into whatever margin the page leaves, so a margin here would
+       stamp four lines of chrome across the top label of every sheet. With
+       none, there is nowhere for them to go. */
+    @page { size: auto; margin: 0; }
+  </style>
+{% endblock %}
+
+{% block content %}
+  {% from "_icons.html" import icon %}
+  {# Everything above the sheet. .no-print is doing real work here: this is a
+     screen for setting up a print, so most of the page must not be in it. #}
+  <div class="no-print">
+    <div class="page-head">
+      <h1>SM Stickers</h1>
+    </div>
+
+    <p class="hint" style="margin-bottom:14px">
+      Prints onto SM Express stationery — only the three values go on the
+      page, into the blanks beside the courier's own AWB No, ORIGIN and
+      DESTINATION. Today's list is shared by everyone and cleared at midnight.
+    </p>
+
+    {# novalidate: min="1" on the box count made Chrome refuse to fire submit
+       at all for a 0, so our own handler never ran and the only feedback was
+       a native bubble that Firefox, Chrome and Brave each word differently and
+       that vanishes on the next click. One validator, one wording, one place
+       on the page. The min/max attributes stay for the spinner and for
+       assistive tech; the ceiling is enforced in addToQueue either way. #}
+    <form class="card sticker-form" id="sticker-form" autocomplete="off" novalidate>
+      {# Above the fields, so it is read before the eye reaches the button it
+         is complaining about. role=alert so a screen reader is told without
+         having to go looking. Not a browser alert(): this page is used
+         dozens of times a day, and a modal that must be dismissed before the
+         offending box can even be seen is a poor trade for a line of text. #}
+      <p class="sticker-problem" id="sticker-problem" role="alert" hidden></p>
+
+      <div class="sticker-fields">
+        <div>
+          <label for="lr">LR Number<span class="req" aria-hidden="true">*</span></label>
+          {# Digits only. inputmode numeric rather than type=number: an LR can
+             carry a leading zero, and a number input would drop it. The
+             script strips anything else as it is typed or pasted, and Add
+             refuses an LR with anything else in it -- which covers one
+             arriving pre-filled in a link, where nothing was typed. #}
+          <input type="text" id="lr" name="lr" value="{{ lr }}"
+                 inputmode="numeric" pattern="[0-9]*" aria-required="true">
+        </div>
+        <div>
+          <label for="sender">Sender<span class="req" aria-hidden="true">*</span></label>
+          <input type="text" id="sender" name="sender" value="{{ sender }}" aria-required="true">
+        </div>
+        <div>
+          <label for="receiver">Receiver<span class="req" aria-hidden="true">*</span></label>
+          {# An input with a datalist, not a select: the list is a starting
+             point, and a destination nobody has sent to before must be
+             typeable without anybody editing a list first. A select would
+             make the first consignment to a new place impossible until
+             somebody edited a list. #}
+          {# A list that can be SEEN. This was an <input list> with a
+             datalist, which is a combobox on paper and shows no dropdown
+             arrow in Firefox at all — so there was nothing to click and no
+             sign the saved names existed. The menu below is drawn by the
+             page, so it looks the same in every browser and can be opened
+             deliberately. #}
+          {# The starting names, for a browser that has never used the page.
+             After that the browser's own list is the one that counts, so a
+             name can be deleted and stay deleted.
+
+             A data attribute rather than a <script> block: this is data, it
+             is inspectable in the rendered page, and it survives anything
+             that reads the markup without running scripts. #}
+          {# SINGLE quotes round the attribute. tojson escapes an apostrophe
+             but not a double quote, so in a double-quoted attribute the
+             JSON's own quotes close it and the list arrives as rubbish — the
+             menu came up empty and silently. #}
+          {# The caret sits INSIDE the box, the way a real select's does.
+             Beside it, it was a second control competing with the field and
+             it cost the input 30px of an already narrow column, which is why
+             "CHENNAI (SUMANGALI)" showed as "CHENNAI (SUM...". #}
+          <div class="receiver-field"
+               data-receiver-defaults='{{ receiver_presets|list|tojson }}'>
+            <div class="receiver-input">
+              <input type="text" id="receiver" name="receiver" value="{{ receiver }}"
+                     aria-required="true" autocomplete="off"
+                     role="combobox" aria-expanded="false"
+                     aria-controls="receiver-menu" aria-autocomplete="list">
+              <button type="button" id="receiver-toggle" class="receiver-caret"
+                      aria-label="Show saved receivers" tabindex="-1">&#9662;</button>
+            </div>
+            {# An icon, like the edit and delete buttons on the queue rows
+               below. The word "Manage" beside a field of its own width read
+               as part of the form rather than as a tool for the list. #}
+            <button type="button" id="receiver-manage"
+                    class="icon-button receiver-manage"
+                    aria-expanded="false" aria-controls="receiver-list"
+                    title="Manage saved receivers"
+                    aria-label="Manage saved receivers">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+                   fill="none" stroke="currentColor" stroke-width="1.7"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+            <ul class="receiver-menu" id="receiver-menu" role="listbox" hidden></ul>
+
+            {# Inside the field, so it hangs under it as a panel instead of
+               sitting in the flow. In the flow it pushed Add, Print and the
+               whole queue a couple of hundred pixels down the page every
+               time it was opened, on a page whose whole point is that the
+               buttons are where you left them. #}
+            <div class="receiver-list" id="receiver-list" role="dialog"
+                 aria-label="Saved receivers" hidden>
+              <div class="receiver-list-head">
+                <span>Saved receivers</span>
+                <button type="button" id="receiver-close" class="icon-button"
+                        title="Close" aria-label="Close">&#215;</button>
+              </div>
+              <ul id="receiver-items"></ul>
+              <div class="receiver-add">
+                <input type="text" id="receiver-new" placeholder="Add a receiver"
+                       autocomplete="off">
+                <button type="button" id="receiver-add">Add</button>
+              </div>
+              <p class="hint">Saved in this browser only, not on the server.</p>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label for="qty">Number of boxes<span class="req" aria-hidden="true">*</span></label>
+          <input type="number" id="qty" name="qty" min="1" max="{{ max_stickers }}"
+                 value="{{ quantity if quantity is not none else '' }}"
+                 aria-required="true">
+        </div>
+      </div>
+
+      <div class="sticker-actions">
+        <button type="submit" class="primary btn-add" id="generate">{{ icon("plus") }}<span class="btn-label">Add</span></button>
+        {# Only while a queued job is being corrected. Without a way out, the
+           only escape from an edit is to save it or reload the page. #}
+        <button type="button" id="queue-cancel-edit" class="quiet" hidden>
+          Cancel edit</button>
+        {# Beside Add: it answers "how much paper is this batch now", which is
+           the question each Add changes. #}
+        <span class="hint sticker-count" id="sticker-count"></span>
+      </div>
+
+      {# Set once, when this printer is first lined up against a real sheet,
+         and then left alone. Overlay printing always needs a nudge — no two
+         printers agree on where the paper starts — and it cannot be worked
+         out anywhere but in front of the printer. Remembered per browser.
+
+         Behind its own permission. These are not a preference: a wrong number
+         here prints a whole consignment onto the wrong part of the sticker,
+         and whoever is printing has no way to tell until the boxes are
+         labelled. The people issuing gate passes all day want the Print
+         button, not six millimetre offsets sitting above it.
+
+         Its own, rather than riding on is_admin as it did at first — which
+         in this app means riding on Manage Users, since the two are kept in
+         lockstep. Lining a printer up and administering accounts are not the
+         same job and rarely the same person.
+
+         Hiding them is safe rather than merely tidy, because there is
+         nothing behind them to reach: the values live in this browser's own
+         storage and are read by the script below, never sent to or held by
+         the server. Someone without the controls prints with whatever this
+         machine was set up with.
+
+         The script must therefore work with the whole block absent, which is
+         why it reads the saved values rather than the boxes. #}
+      {% if can('can_calibrate_stickers') %}
+      <div class="sticker-align">
+        <div>
+          {# Has to match the paper size the printer is set to, or the browser
+             scales one to the other and the alignment goes with it. #}
+          <label for="align-paper">Paper</label>
+          <select id="align-paper">
+            <option value="auto">Match the printer</option>
+            <option value="sheet">SM sheet (163 × 248 mm)</option>
+            <option value="a4">A4 (210 × 297 mm)</option>
+          </select>
+        </div>
+        <div>
+          <label for="align-left">Left (mm)</label>
+          <input type="number" id="align-left" value="37" step="0.5" min="0" max="140">
+        </div>
+        <div>
+          <label for="align-top">First line down (mm)</label>
+          <input type="number" id="align-top" value="21.6" step="0.1" min="0" max="80">
+        </div>
+        <div>
+          <label for="align-gap">Line spacing (mm)</label>
+          <input type="number" id="align-gap" value="16.66" step="0.01" min="4" max="40">
+        </div>
+        <div>
+          {# The knob for "the first one is fine and the rest are creeping
+             down the page". Nothing inside a label changes; only the step
+             from one label to the next. #}
+          <label for="align-pitch">Label pitch (mm)</label>
+          <input type="number" id="align-pitch" value="82.7" step="0.1" min="40" max="120">
+        </div>
+        <div>
+          {# The answer to a printer that scales anyway. Print the test page,
+             put a ruler on the printed line, type what it really measured —
+             100 means the printer left the page alone. #}
+          <label for="align-scale">100 mm line printed as</label>
+          <input type="number" id="align-scale" value="100" step="0.5" min="50" max="200">
+        </div>
+        <button type="button" id="align-test" class="quiet">Print test page</button>
+        <button type="button" id="align-reset" class="quiet">Reset</button>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  {# The queue. Consignments accumulate here and print in one run, so a van
+     going out with six customers' boxes is one trip to the printer rather
+     than six — and the sheets do not come back with blank slots where one
+     customer's labels ran out three quarters of the way down a page. #}
+  {# no-print explicitly, not by nesting: it sits outside the panel above,
+     and a queue table printed across the top sticker would be worse than
+     useless. #}
+  <div class="card sticker-queue no-print" id="sticker-queue" hidden>
+    {# Print lives with the thing it prints. The top row is for building the
+       batch; this card IS the batch, so the two actions that finish it --
+       send it to paper, or throw it away -- sit on it as a pair. The card is
+       hidden while the queue is empty, so Print is only ever on screen when
+       there is something to print. #}
+    <div class="sticker-queue-head">
+      <div class="queued-title">
+        {{ icon("list", 20) }}
+        <h2>Queued Stickers</h2>
+        {# How much paper the batch is. It replaces the line under the table:
+           the same fact, where the eye already is. #}
+        <span class="queue-badge" id="queue-badge"></span>
+      </div>
+      <div class="queued-header-actions no-print">
+        <button type="button" id="queue-clear" class="btn-clear">{{ icon("trash-2") }}<span>Clear All</span></button>
+        {# "Print New (n)" -- the rows not printed yet -- with nothing ticked,
+           "Print Selected (n)" once rows are. #}
+        <button type="button" id="print-stickers" class="btn-print" disabled>{{ icon("printer") }}<span class="btn-label">Print New (0)</span></button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="list sticker-queue-table">
+        <thead>
+          <tr>
+            <th class="q-num"><input type="checkbox" id="queue-select-all"
+                   aria-label="Select all queued stickers"></th>
+            <th>LR Number</th>
+            <th>Sender</th>
+            <th>Receiver</th>
+            <th class="q-qty">Boxes</th>
+            <th class="q-by">Added by</th>
+            <th class="q-act">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="queue-rows"></tbody>
+      </table>
+    </div>
+    {# The row delete icon, rendered once here from the same icon set as the
+       rest of the page and cloned by the script for each row. #}
+    {# Shown while nothing is being previewed: the sheet below appears only
+       for the row that is clicked. #}
+    <p class="hint queue-preview-hint" id="queue-preview-hint">Shared by everyone and cleared at midnight. Highlighted rows are not printed yet. Click a row to preview its stickers.</p>
+    <template id="icon-trash">{{ icon("trash-2") }}</template>
+    <template id="icon-pencil">{{ icon("pencil") }}</template>
+    <template id="icon-printer">{{ icon("printer") }}</template>
+  </div>
+
+  {# Filled by the script below. Left empty on load on purpose: an empty sheet
+     is honestly empty, where a sheet of blank cards looks like a bug. #}
+  <div id="sticker-sheet" class="sticker-sheet" hidden></div>
+
+  <div class="no-print empty" id="sticker-empty">
+    <div class="empty-icon">🏷️</div>
+    <div class="empty-title">No stickers yet</div>
+    <div class="empty-sub">Fill in the LR number and how many boxes, then press Add.</div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const form     = document.getElementById("sticker-form");
+      const sheet    = document.getElementById("sticker-sheet");
+      const empty    = document.getElementById("sticker-empty");
+      const printBtn = document.getElementById("print-stickers");
+      const countHint= document.getElementById("sticker-count");
+      const receiver = document.getElementById("receiver");
+      const qtyInput = document.getElementById("qty");
+
+      const MAX = {{ max_stickers }};
+      // Who is signed in, to tell their own rows from everybody else's.
+      const ME = {{ g.user["display_name"]|tojson }};
+      const STORE = "custom_sticker_receivers";
+
+      // Three to a sheet: the stationery is three 82mm labels on a 164 x
+      // 247mm page. It has to agree with the CSS, and the tests prove the
+      // count by printing a real PDF, so this cannot drift unnoticed.
+      const PER_PAGE = 3;
+      // Versioned, and the version matters. An offset saved against the old
+      // A4 layout means nothing on a 164 x 247mm sheet — the page it was
+      // measured against no longer exists — but a saved value beats a default,
+      // so browsers that had tried the page were pinning every line a row too
+      // high and it looked like the new measurements were wrong. Bumping the
+      // key retires those quietly.
+      //
+      // Bump it when the GEOMETRY moves, and only then. Adding a setting is
+      // not a reason: a saved object without it simply takes the default,
+      // because the defaults are merged underneath whatever was stored. This
+      // was bumped once for adding the pitch and put back — somebody had a
+      // printer lined up by hand, and that would have thrown their numbers
+      // away to no purpose.
+      const ALIGN_STORE = "sticker_sheet_alignment_v6";
+      const ALIGN_DEFAULTS = { left: 37, top: 21.6, gap: 16.66, pitch: 82.7,
+                               paper: "auto", scale: 100 };
+
+      // @page cannot read a custom property, so the rule is rewritten instead.
+      // It must match the paper the PRINTER is set to, not the paper the
+      // stationery happens to be: a browser asked to put a 164mm page on A4
+      // scales it by about 1.16 to fit, and that scale is what put the third
+      // label's values 35mm out of their rows. When the two agree there is
+      // nothing to fit and nothing to scale.
+      //
+      // The sheet content stays 164 x 247mm either way. On A4 it sits at the
+      // top left with white around it, and the Left/Top offsets move it to
+      // wherever the stationery actually sits in the tray.
+      // `auto` means the page box IS the paper the printer is loaded with,
+      // whatever that is — so there is nothing for the browser to fit the
+      // page into and nothing to centre it on.
+      //
+      // That last part is the bug this fixes. Naming a size smaller than the
+      // paper made Chrome and Brave CENTRE the sheet on it: with A4 loaded,
+      // every value moved 24.6mm down and 23.5mm right, which is exactly half
+      // the difference on each axis. Firefox anchors a small page box to the
+      // top left instead, which is why the same page printed correctly there
+      // and nowhere else.
+      //
+      // `auto` is never worse than naming a size: when the paper IS the sheet
+      // the two are the same thing, and when it is not, only `auto` is right.
+      // The explicit sizes stay for a printer that needs telling.
+      const PAPER_SIZES = {
+        auto: "auto",
+        sheet: "163mm 248mm",
+        a4: "A4 portrait",
+      };
+      const pageRule = document.createElement("style");
+      document.head.appendChild(pageRule);
+
+      function applyPaper(save) {
+        const asked = paperSelect ? paperSelect.value : savedAlignment().paper;
+        const choice = PAPER_SIZES[asked] ? asked : "auto";
+        pageRule.textContent =
+          `@page { size: ${PAPER_SIZES[choice]}; margin: 0; }`;
+        if (save) {
+          const values = savedAlignment();
+          values.paper = choice;
+          values.paperAuto = true;
+          try {
+            window.localStorage.setItem(ALIGN_STORE, JSON.stringify(values));
+          } catch (e) { /* private window; the sheet still prints */ }
+        }
+      }
+
+      // --- the receiver list --------------------------------------------
+      // One list, held in this browser. It starts as the names rendered into
+      // the datalist above and is the browser's own from then on, which is
+      // what makes a name deletable: while the defaults were re-sent by the
+      // server on every load, deleting one only lasted until the next visit.
+      //
+      // In the browser rather than the database because a destination is a
+      // habit of whoever does the dispatching, not a fact about the company.
+      // It needs no migration, no admin screen and no deploy to add one, and
+      // it cannot break anything if it is wrong. The cost is that it does not
+      // follow anyone to another machine, which for a list of place names is
+      // a fair trade.
+      //
+      // Every read and write is wrapped: storage throws outright in a private
+      // window and in browsers set to block site data, and a sticker page
+      // that would not load because it could not remember CHENNAI would be a
+      // ridiculous way to fail.
+      const RECEIVER_STORE = "sticker_receivers_v2";
+      const OLD_RECEIVER_STORE = "custom_sticker_receivers";
+
+      // Case-insensitively, keeping the first spelling seen: "Chennai
+      // (Sumangali)" and "CHENNAI (SUMANGALI)" are the same place, and a list
+      // holding both has stopped being a shortcut.
+      function dedupe(list) {
+        const seen = new Set();
+        return list.filter(function (name) {
+          const key = String(name).trim().toLowerCase();
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      }
+
+      function serverDefaults() {
+        try {
+          const raw = document.querySelector(".receiver-field")
+                              .dataset.receiverDefaults;
+          const list = JSON.parse(raw);
+          return Array.isArray(list) ? list.filter((v) => typeof v === "string") : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function loadReceivers() {
+        try {
+          const raw = window.localStorage.getItem(RECEIVER_STORE);
+          if (raw !== null) {
+            const list = JSON.parse(raw);
+            // An empty array is a real answer — somebody deleted the lot — so
+            // only a MISSING key falls back to the defaults.
+            if (Array.isArray(list)) return list.filter((v) => typeof v === "string");
+          }
+          // First run under the new shape. The older key held only the names
+          // that had been typed, sitting on top of defaults the server re-sent
+          // every time; carry those over rather than losing them.
+          const older = window.localStorage.getItem(OLD_RECEIVER_STORE);
+          const carried = older ? JSON.parse(older) : [];
+          return serverDefaults().concat(Array.isArray(carried) ? carried : []);
+        } catch (e) {
+          return serverDefaults();
+        }
+      }
+
+      function saveReceivers() {
+        try {
+          window.localStorage.setItem(RECEIVER_STORE, JSON.stringify(receivers));
+        } catch (e) { /* out of quota, or blocked; the sticker still prints */ }
+      }
+
+      // The built-in defaults change from time to time, but each browser keeps
+      // its own copy of the list -- so a browser that had used the page before
+      // would never see a new default. Each browser therefore notes which
+      // defaults it last took in, and when the server's set differs it takes
+      // the new ones in ONCE: the defaults that were dropped come out, the new
+      // ones go in at the top, and every name somebody typed themselves stays.
+      // Done once per change, so a default deleted afterwards stays deleted.
+      const DEFAULTS_SEEN_STORE = "sticker_receiver_defaults_seen";
+      // What the defaults were before this marker existed: a browser with no
+      // marker took these in, and only these are taken back out.
+      const DEFAULTS_BEFORE_MARKER = ["CHENNAI (SUMANGALI)", "MUMBAI", "DELHI",
+                                      "HYDERABAD", "BENGALURU"];
+
+      function takeInNewDefaults(list) {
+        const current = serverDefaults();
+        try {
+          const raw = window.localStorage.getItem(DEFAULTS_SEEN_STORE);
+          const seen = raw ? JSON.parse(raw) : null;
+          if (seen && JSON.stringify(seen) === JSON.stringify(current)) return list;
+          // A browser that never stored a list is starting from today's
+          // defaults already; one that did had the set before the marker.
+          const hadList = window.localStorage.getItem(RECEIVER_STORE) !== null;
+          const previous = Array.isArray(seen) ? seen : (hadList ? DEFAULTS_BEFORE_MARKER : []);
+          const key = (v) => String(v).trim().toLowerCase();
+          const keep = new Set(current.map(key));
+          const dropped = new Set(previous.map(key).filter((k) => !keep.has(k)));
+          const own = list.filter((name) => !dropped.has(key(name)));
+          const updated = dedupe(current.concat(own));
+          window.localStorage.setItem(DEFAULTS_SEEN_STORE, JSON.stringify(current));
+          window.localStorage.setItem(RECEIVER_STORE, JSON.stringify(updated));
+          return updated;
+        } catch (e) {
+          return list;
+        }
+      }
+
+      let receivers = dedupe(takeInNewDefaults(loadReceivers()));
+
+      function renderReceivers() {
+        renderMenu();
+
+        const items = document.getElementById("receiver-items");
+        items.textContent = "";
+        if (!receivers.length) {
+          const li = document.createElement("li");
+          li.className = "receiver-empty";
+          li.textContent = "None saved. Whatever you type is kept.";
+          items.appendChild(li);
+          return;
+        }
+        receivers.forEach(function (name) {
+          const li = document.createElement("li");
+          const label = document.createElement("span");
+          label.textContent = name;   // never innerHTML: these are typed values
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "receiver-remove";
+          remove.textContent = "\u00d7";
+          remove.title = "Remove " + name;
+          remove.setAttribute("aria-label", "Remove " + name);
+          remove.addEventListener("click", function () {
+            receivers = receivers.filter((v) => v !== name);
+            saveReceivers();
+            renderReceivers();
+          });
+          li.appendChild(label);
+          li.appendChild(remove);
+          items.appendChild(li);
+        });
+      }
+
+      function remember(name) {
+        const clean = String(name).trim();
+        if (!clean) return false;
+        if (receivers.some((v) => v.toLowerCase() === clean.toLowerCase())) return false;
+        receivers.push(clean);
+        saveReceivers();
+        renderReceivers();
+        return true;
+      }
+
+      // ---- the dropdown --------------------------------------------------
+      // Drawn here rather than left to the browser. An <input list> with a
+      // datalist is a combobox by the letter of the spec and shows no arrow
+      // at all in Firefox: the saved names were there and there was no way to
+      // see that, let alone click one.
+      const menu = document.getElementById("receiver-menu");
+      const toggle = document.getElementById("receiver-toggle");
+      const manageButton = document.getElementById("receiver-manage");
+      const managePanel = document.getElementById("receiver-list");
+      let activeIndex = -1;
+
+      function closeManage() {
+        managePanel.hidden = true;
+        manageButton.setAttribute("aria-expanded", "false");
+      }
+
+      document.getElementById("receiver-close")
+        .addEventListener("click", function () {
+          closeManage();
+          manageButton.focus();   // not left on a button that has vanished
+        });
+
+      function visibleNames() {
+        const typed = receiver.value.trim().toLowerCase();
+        // Everything when the box is empty or the typed text is itself a
+        // saved name — picking one and reopening should show the whole list
+        // again, not just the one already chosen.
+        if (!typed || receivers.some((v) => v.toLowerCase() === typed)) return receivers;
+        return receivers.filter((v) => v.toLowerCase().includes(typed));
+      }
+
+      function closeMenu() {
+        menu.hidden = true;
+        activeIndex = -1;
+        receiver.setAttribute("aria-expanded", "false");
+      }
+
+      function renderMenu() {
+        const names = visibleNames();
+        menu.textContent = "";
+        if (!names.length) {
+          closeMenu();
+          return;
+        }
+        names.forEach(function (name, i) {
+          const li = document.createElement("li");
+          li.textContent = name;   // never innerHTML: these are typed values
+          li.setAttribute("role", "option");
+          li.setAttribute("aria-selected", i === activeIndex ? "true" : "false");
+          if (i === activeIndex) li.className = "is-active";
+          // mousedown, not click: the input's blur would close the menu and
+          // remove this element before a click ever landed on it.
+          li.addEventListener("mousedown", function (event) {
+            event.preventDefault();
+            receiver.value = name;
+            // Setting .value in code fires neither input nor change, so the
+            // red would stay on a box that has just been filled from the
+            // list somebody was told to use.
+            clearMark(receiver);
+            closeMenu();
+            receiver.focus();
+          });
+          menu.appendChild(li);
+        });
+      }
+
+      function openMenu() {
+        activeIndex = -1;
+        renderMenu();
+        if (menu.childElementCount) {
+          menu.hidden = false;
+          receiver.setAttribute("aria-expanded", "true");
+          // Two views of one list, and both hang below the same field, so
+          // the menu was landing on top of the manage panel and swallowing
+          // clicks meant for its delete buttons. Only one is open at a time.
+          closeManage();
+        }
+      }
+
+      toggle.addEventListener("mousedown", function (event) {
+        // Before focus moves, so clicking the arrow while the menu is open
+        // closes it instead of blurring and reopening.
+        event.preventDefault();
+        if (menu.hidden) { receiver.focus(); openMenu(); } else { closeMenu(); }
+      });
+
+      receiver.addEventListener("input", function () {
+        if (menu.hidden) { openMenu(); } else { activeIndex = -1; renderMenu(); }
+      });
+      receiver.addEventListener("focus", openMenu);
+      receiver.addEventListener("blur", closeMenu);
+
+      receiver.addEventListener("keydown", function (event) {
+        const names = visibleNames();
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          if (menu.hidden) { openMenu(); return; }
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          activeIndex = (activeIndex + step + names.length) % names.length;
+          renderMenu();
+        } else if (event.key === "Enter" && !menu.hidden && activeIndex >= 0) {
+          // Only when something is highlighted. Otherwise Enter belongs to
+          // the form, and typing a brand new destination then pressing it
+          // should queue the job rather than be swallowed here.
+          event.preventDefault();
+          receiver.value = names[activeIndex];
+          closeMenu();
+        } else if (event.key === "Escape") {
+          closeMenu();
+        }
+      });
+
+      renderReceivers();
+
+      manageButton.addEventListener("click", function () {
+        const opening = managePanel.hidden;
+        managePanel.hidden = !opening;
+        manageButton.setAttribute("aria-expanded", opening ? "true" : "false");
+        if (opening) {
+          closeMenu();
+          document.getElementById("receiver-new").focus();
+        }
+      });
+
+      const newBox = document.getElementById("receiver-new");
+      function addTyped() {
+        if (remember(newBox.value)) newBox.value = "";
+        newBox.focus();
+      }
+      document.getElementById("receiver-add").addEventListener("click", addTyped);
+      newBox.addEventListener("keydown", function (event) {
+        // Enter here would otherwise submit the form and generate stickers,
+        // which is not what pressing Enter in an "add a name" box should do.
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addTyped();
+        }
+      });
+
+      // --- building the sheet -------------------------------------------
+      // The disabled attribute and the green class are two halves of one
+      // fact: whether there is anything to print. Set in two places they
+      // drift, and a grey button that still prints -- or a green one that
+      // does nothing -- is worse than either state on its own.
+      function setPrintReady(ready) {
+        printBtn.disabled = !ready;
+        printBtn.classList.toggle("btn-print-active", ready);
+      }
+
+      function textLine(className, text) {
+        const line = document.createElement("div");
+        line.className = className;
+        line.textContent = text;   // never innerHTML: these are typed values
+        return line;
+      }
+
+      // ---- the queue -----------------------------------------------------
+      // Consignments accumulate before anything is printed, so a van going
+      // out with six customers' boxes is one trip to the printer rather than
+      // six. It also stops the waste: printing each customer separately ends
+      // every job on a part-used sheet, and a sheet of three labels with one
+      // used is two labels in the bin.
+      //
+      // Today's list, shared by everyone who prints stickers, held on the
+      // server (sticker_queue.py) rather than in this browser -- so the PC at
+      // the printer sees what was added at the desk, and who added it. It
+      // empties itself at midnight. Every change answers with the whole list,
+      // and the page redraws from that rather than from its own guess.
+      //
+      // The list used to live in this browser under this key. Whatever is
+      // left there is from before the list was shared, so it is dropped.
+      try { window.localStorage.removeItem("sm_sticker_print_queue"); } catch (e) { /* private window */ }
+
+      let queue = [];
+
+      // Rows are known by their server id, never their position: somebody
+      // else adding or deleting a row moves every position below it.
+      function jobById(id) {
+        return queue.find(function (job) { return job.id === id; }) || null;
+      }
+
+      // Which row's stickers are shown below the table, or null for none.
+      // Nothing is previewed on arrival or after an Add: the sheet appears
+      // only for the row somebody clicks.
+      let previewId = null;
+
+      // The ticked rows, by id. Not stored: a selection is for this sitting.
+      const selected = new Set();
+
+      function selectedJobs() {
+        return queue.filter(function (job) { return selected.has(job.id); });
+      }
+
+      // Not printed yet: highlighted, and what Print sends when nothing is
+      // ticked.
+      function pendingJobs() {
+        return queue.filter(function (job) { return !job.printed; });
+      }
+
+      // Which row the form is currently correcting, or null when it is being
+      // used to add a new one.
+      let editingId = null;
+
+      const queueCard = document.getElementById("sticker-queue");
+      const queueRows = document.getElementById("queue-rows");
+      const queueBadge = document.getElementById("queue-badge");
+
+      // What is still to print -- the paper the next Print will use.
+      function totalStickers() {
+        return pendingJobs().reduce((sum, job) => sum + job.qty, 0);
+      }
+
+      // ---- talking to the server -----------------------------------------
+      // One request at a time from this page, and a refresh never lands on
+      // top of a change somebody is making.
+      let busy = false;
+
+      // Takes the list the server sent and redraws everything from it.
+      function takeList(jobs) {
+        queue = Array.isArray(jobs) ? jobs : [];
+        const ids = new Set(queue.map((job) => job.id));
+        selected.forEach(function (id) { if (!ids.has(id)) selected.delete(id); });
+        if (previewId !== null && !ids.has(previewId)) previewId = null;
+        if (editingId !== null && !ids.has(editingId)) {
+          // Removed by somebody else while it was being corrected. The form
+          // keeps what was typed, so it can be added again.
+          stopEditing(false);
+          showProblem("That row was removed from the list by somebody else. "
+                      + "Press Add to put it back.", []);
+        }
+        renderQueue();
+        renderSheet();
+      }
+
+      // POSTs (or GETs, with no body) and hands back the parsed answer, or
+      // null when the server could not be reached -- which is said on the
+      // page, never swallowed.
+      async function call(url, body) {
+        busy = true;
+        // Said on the form while a change is on its way, so a second press
+        // of Add does not send the same row twice.
+        form.setAttribute("aria-busy", "true");
+        try {
+          const response = await fetch(url, body === undefined ? { cache: "no-store" } : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const data = await response.json().catch(() => null);
+          if (!data) throw new Error(`HTTP ${response.status}`);
+          if (data.jobs) takeList(data.jobs);
+          return data;
+        } catch (e) {
+          showProblem("Could not reach the server, so nothing was changed. "
+                      + "Check the connection and try again.", []);
+          return null;
+        } finally {
+          busy = false;
+          form.removeAttribute("aria-busy");
+        }
+      }
+
+      function refresh() {
+        if (busy || document.hidden) return;
+        call("{{ url_for('sticker_queue_list') }}");
+      }
+
+      // What the others have added or printed shows up within a few seconds,
+      // and at midnight the list empties on any page left open.
+      window.setInterval(refresh, 8000);
+      document.addEventListener("visibilitychange", refresh);
+
+      // Built with createElementNS rather than innerHTML. Nothing in this
+      // block sets markup — every other thing it writes is a value somebody
+      // typed — and an icon is not worth making that rule conditional.
+      // The row icons come from the same set as the rest of the page,
+      // rendered once by the template and cloned per row, so the pencil and
+      // the trash can match -- and follow the theme through currentColor.
+      function templateIcon(id) {
+        return document.getElementById(id).content.firstElementChild.cloneNode(true);
+      }
+      function pencilIcon() { return templateIcon("icon-pencil"); }
+
+      function renderQueue() {
+        queueCard.hidden = queue.length === 0;
+        queueRows.textContent = "";
+
+        queue.forEach(function (job, index) {
+          const tr = document.createElement("tr");
+          tr.dataset.id = job.id;
+          // Not printed yet: lightly highlighted until somebody prints it.
+          if (!job.printed) tr.classList.add("is-pending");
+          tr.title = job.printed ? `Printed by ${job.printed_by}` : "Not printed yet";
+          // The row being corrected is marked, because the form above it is
+          // showing that job's values and there is otherwise nothing to say
+          // which of five rows is about to be overwritten.
+          if (job.id === editingId) tr.classList.add("is-editing");
+          // The row whose stickers are shown below the table.
+          if (job.id === previewId) tr.classList.add("is-previewing");
+          tr.tabIndex = 0;
+          tr.setAttribute("aria-label", `Preview the stickers for ${job.lr || "this job"}`);
+          const togglePreview = function () {
+            previewId = previewId === job.id ? null : job.id;
+            renderQueue();
+            renderSheet();
+            const again = queueRows.querySelector(`tr[data-id="${job.id}"]`);
+            if (again) again.focus();
+          };
+          // A click anywhere on the row previews it -- except on its own
+          // controls, which do their own jobs.
+          tr.addEventListener("click", function (event) {
+            if (event.target.closest("button, input, a, label")) return;
+            togglePreview();
+          });
+          tr.addEventListener("keydown", function (event) {
+            if (event.target !== tr) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              togglePreview();
+            }
+          });
+          const cell = (text, cls) => {
+            const td = document.createElement("td");
+            if (cls) td.className = cls;
+            td.textContent = text;   // typed values; never innerHTML
+            return td;
+          };
+          const num = cell("", "q-num muted-cell");
+          const tick = document.createElement("input");
+          tick.type = "checkbox";
+          tick.className = "queue-select";
+          tick.checked = selected.has(job.id);
+          tick.setAttribute("aria-label", `Select ${job.lr || "this job"}`);
+          tick.addEventListener("change", function () {
+            if (tick.checked) { selected.add(job.id); } else { selected.delete(job.id); }
+            updateSelectionUi();
+          });
+          num.appendChild(tick);
+          const n = document.createElement("span");
+          n.textContent = index + 1;
+          num.appendChild(n);
+          tr.appendChild(num);
+          tr.appendChild(cell(job.lr || "—"));
+          tr.appendChild(cell(job.sender || "—"));
+          tr.appendChild(cell(job.receiver || "—"));
+          tr.appendChild(cell(job.qty, "q-qty"));
+          // Who added it, and when -- the list is shared.
+          const by = cell(job.added_by, "q-by");
+          const at = document.createElement("span");
+          at.className = "q-at";
+          at.textContent = job.added_at;
+          by.appendChild(at);
+          tr.appendChild(by);
+
+          const actions = document.createElement("td");
+          actions.className = "q-act";
+
+          // An inline SVG rather than a pencil emoji: the emoji is a
+          // different glyph on every machine, is not a colour this page
+          // chose, and on some Linux desktops is a blank box. The path
+          // inherits currentColor, so it follows the theme like everything
+          // else here.
+          // Print just this row.
+          const printOne = document.createElement("button");
+          printOne.type = "button";
+          printOne.className = "icon-button queue-print";
+          printOne.appendChild(templateIcon("icon-printer"));
+          printOne.title = "Print";
+          printOne.setAttribute("aria-label", `Print ${job.lr || "this job"}`);
+          printOne.addEventListener("click", function () { printJobs([job]); });
+          actions.appendChild(printOne);
+
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "icon-button queue-edit";
+          edit.appendChild(pencilIcon());
+          edit.title = "Edit";
+          edit.setAttribute("aria-label", `Edit ${job.lr || "this job"}`);
+          edit.addEventListener("click", function () { startEditing(job.id); });
+          actions.appendChild(edit);
+
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "icon-button queue-remove";
+          remove.appendChild(templateIcon("icon-trash"));
+          remove.title = "Delete";
+          remove.setAttribute("aria-label",
+                              `Delete ${job.lr || "this job"} from the queue`);
+          remove.addEventListener("click", function () {
+            // The list is shared: somebody else's row is asked about first.
+            if (job.added_by !== ME
+                && !window.confirm(`Remove ${job.lr}, added by ${job.added_by}, from today's list?`)) {
+              return;
+            }
+            // Deleting the row being corrected abandons the edit.
+            if (editingId === job.id) stopEditing(true);
+            call(`{{ url_for('sticker_queue_list') }}/${job.id}/delete`, {});
+          });
+          actions.appendChild(remove);
+          tr.appendChild(actions);
+          queueRows.appendChild(tr);
+        });
+
+        updateSelectionUi();
+
+        const labels = totalStickers();
+        const pages = Math.ceil(labels / PER_PAGE);
+        queueBadge.textContent = !queue.length ? ""
+          : labels ? `${labels} sticker${labels === 1 ? "" : "s"}, `
+                     + `${pages} sheet${pages === 1 ? "" : "s"}`
+          : "all printed";
+      }
+
+      // Every sticker still to print, in order, as one flat list. This is
+      // what makes the pages fill continuously: the page break falls every
+      // third LABEL, not at the end of a customer, so two boxes for one
+      // customer and one for the next share a sheet instead of wasting the
+      // two slots underneath the first.
+      function allLabels() { return labelsFor(pendingJobs()); }
+
+      function labelsFor(jobs) {
+        const out = [];
+        jobs.forEach(function (job) {
+          for (let n = 0; n < job.qty; n++) {
+            out.push({
+              // The count in brackets is the size of THIS consignment, so it
+              // stays the job's own quantity and not the queue total.
+              awb: job.lr ? `${job.lr} (${job.qty})` : "",
+              origin: job.sender,
+              destination: job.receiver,
+            });
+          }
+        });
+        return out;
+      }
+
+      // The screen: counts, the empty state, the Print button, and the
+      // preview -- which shows only the clicked row's stickers, if any.
+      function renderSheet() {
+        const labels = allLabels();
+        const previewHint = document.getElementById("queue-preview-hint");
+
+        if (!queue.length) {
+          sheet.textContent = "";
+          sheet.hidden = true;
+          empty.hidden = false;
+          previewHint.hidden = true;
+          setPrintReady(false);
+          countHint.textContent = "";
+          return;
+        }
+
+        empty.hidden = true;
+        // Something to print: rows still to print, or rows ticked to reprint.
+        setPrintReady(labels.length > 0 || selected.size > 0);
+        const pages = Math.ceil(labels.length / PER_PAGE);
+        countHint.textContent =
+          `${labels.length} sticker${labels.length === 1 ? "" : "s"}`
+          + ` → ${pages} sheet${pages === 1 ? "" : "s"}`;
+        if (totalStickers() >= MAX) {
+          countHint.textContent += ` — ${MAX} is the most that can print at once`;
+        }
+
+        const previewing = previewId !== null && jobById(previewId);
+        previewHint.hidden = Boolean(previewing);
+        if (previewing) {
+          drawSheet([previewing]);
+          sheet.hidden = false;
+          // Offsets are set per page, so after the pages exist; and after
+          // unhiding, because the fit inside it measures laid-out text.
+          applyAlignment(false);
+        } else {
+          sheet.textContent = "";
+          sheet.hidden = true;
+        }
+      }
+
+      // Lay out the given jobs' stickers into the sheet: the preview on
+      // screen, or -- for the moment the print dialog is open -- exactly
+      // what is being printed.
+      function drawSheet(jobs) {
+        const labels = labelsFor(jobs);
+        sheet.textContent = "";
+        let page = null;
+        labels.forEach(function (label, i) {
+          // Pages are built explicitly rather than letting the cards reflow
+          // and break where they may. Padding on one long container is applied
+          // once, at the top of the first sheet — so every page after it began
+          // hard against the edge of the paper, with the top row inside the
+          // strip the printer cannot reach. A container per page puts the same
+          // margin on every page.
+          if (i % PER_PAGE === 0) {
+            page = document.createElement("div");
+            page.className = "sticker-page";
+            // Hidden unless a test page is being printed. It has to be laid
+            // out inside the scaled sheet, not beside it, or it would measure
+            // the printer's scaling without the correction applied to it and
+            // every reading would send the number further out.
+            const ruler = document.createElement("div");
+            ruler.className = "sticker-ruler";
+            ruler.textContent = "\u2190 this line is 100 mm \u2192";
+            page.appendChild(ruler);
+
+            // The settings this sheet was drawn with, printed on the test
+            // page itself. Without it a photograph of a wrong print says only
+            // that it is wrong — not which numbers produced it, or whether the
+            // page that produced it was even the current one.
+            const stamp = document.createElement("div");
+            stamp.className = "sticker-stamp";
+            page.appendChild(stamp);
+            sheet.appendChild(page);
+          }
+
+          const card = document.createElement("div");
+          card.className = "sticker-card";
+          // Three lines, and they are not labels — they are the VALUES that
+          // drop into the blanks already printed on the SM Express sheet,
+          // beside its own "AWB No:", "ORIGIN:" and "DESTINATION:". Printing
+          // those words again would double them up on the label.
+          // Two class names each: the positional one the layout uses, and a
+          // name that says what the value IS. The second is what the
+          // typography rule targets, so a rule about the courier's AWB line
+          // does not read as a rule about whichever line happens to be first.
+          card.appendChild(textLine("sticker-lr awb-text", label.awb));
+          card.appendChild(textLine("sticker-from origin-text", label.origin));
+          card.appendChild(textLine("sticker-to dest-text", label.destination));
+          page.appendChild(card);
+        });
+      }
+
+      // Print exactly these jobs. The sheet is swapped to them for the
+      // moment the dialog is open -- window.print() holds the page until it
+      // closes -- and then put back to whatever the preview was showing.
+      // No row is removed by printing; the printed ones only lose their
+      // highlight, for everyone. No browser says whether the dialog was
+      // printed or cancelled, so closing it counts as printed -- a cancelled
+      // row can still be ticked and printed again.
+      function printJobs(jobs, beforePrint, isTest) {
+        if (!jobs.length) return;
+        drawSheet(jobs);
+        sheet.hidden = false;
+        applyAlignment(false);
+        if (beforePrint) beforePrint();
+        window.print();
+        renderSheet();
+        // A test page lines a printer up; it prints nothing for anybody.
+        const ids = isTest ? [] : jobs.filter((job) => !job.printed).map((job) => job.id);
+        if (ids.length) call("{{ url_for('sticker_queue_printed') }}", { ids: ids });
+      }
+
+      // Ticks: the header box, and the Print button's own words.
+      function updateSelectionUi() {
+        const all = document.getElementById("queue-select-all");
+        const count = selectedJobs().length;
+        const pending = pendingJobs().length;
+        all.checked = queue.length > 0 && count === queue.length;
+        all.indeterminate = count > 0 && count < queue.length;
+        printBtn.querySelector(".btn-label").textContent =
+          count ? `Print Selected (${count})` : `Print New (${pending})`;
+        setPrintReady(count > 0 || pending > 0);
+      }
+
+      document.getElementById("queue-select-all").addEventListener("change", function () {
+        if (this.checked) { queue.forEach(function (job) { selected.add(job.id); }); }
+        else { selected.clear(); }
+        renderQueue();
+      });
+
+      const addButton = document.getElementById("generate");
+      // The word only. Setting the button's own textContent would take the
+      // plus icon with it the first time a row was edited.
+      const addLabel = addButton.querySelector(".btn-label");
+      const cancelEdit = document.getElementById("queue-cancel-edit");
+
+      function startEditing(id) {
+        const job = jobById(id);
+        if (!job) return;
+        editingId = id;
+        document.getElementById("lr").value = job.lr;
+        document.getElementById("sender").value = job.sender;
+        receiver.value = job.receiver;
+        qtyInput.value = job.qty;
+        addLabel.textContent = "Save Changes";
+        cancelEdit.hidden = false;
+        renderQueue();
+        document.getElementById("lr").focus();
+        document.getElementById("lr").scrollIntoView({ block: "center" });
+      }
+
+      function stopEditing(clearForm) {
+        editingId = null;
+        clearProblem();
+        addLabel.textContent = "Add";
+        cancelEdit.hidden = true;
+        if (clearForm) {
+          document.getElementById("lr").value = "";
+          receiver.value = "";
+          qtyInput.value = "";
+        }
+        renderQueue();
+      }
+
+      cancelEdit.addEventListener("click", function () {
+        stopEditing(true);
+        document.getElementById("lr").focus();
+      });
+
+      // ---- saying what is wrong -------------------------------------------
+      // A blank field used to fail silently: Add did nothing, the queue did
+      // not grow, and the only clue was a cursor jumping to the box. Worse
+      // for a missing LR, which was accepted — the labels printed with an
+      // empty AWB line and nobody noticed until the boxes were at the gate.
+      const problem = document.getElementById("sticker-problem");
+      const lrInput = document.getElementById("lr");
+      const senderInput = document.getElementById("sender");
+
+      // Digits only, enforced as the box changes -- typing, pasting, dropping,
+      // autofill all arrive as an input event. Anything else is dropped where
+      // it lands, and the cursor stays where the person left it rather than
+      // jumping to the end, so a mistyped letter in the middle of a number
+      // simply does not appear. A pasted "7170 3457" becomes 71703457.
+      lrInput.addEventListener("input", function () {
+        const value = lrInput.value;
+        const digits = value.replace(/\D+/g, "");
+        if (digits === value) return;
+        const caret = lrInput.selectionStart === null ? value.length : lrInput.selectionStart;
+        const before = value.slice(0, caret).replace(/\D+/g, "").length;
+        lrInput.value = digits;
+        lrInput.setSelectionRange(before, before);
+      });
+
+      const REQUIRED = [
+        { box: () => lrInput, name: "LR Number" },
+        { box: () => senderInput, name: "Sender" },
+        { box: () => receiver, name: "Receiver" },
+        { box: () => qtyInput, name: "Number of Boxes" },
+      ];
+
+      function clearProblem() {
+        problem.hidden = true;
+        problem.textContent = "";
+        REQUIRED.forEach((f) => f.box().classList.remove("is-missing"));
+      }
+
+      function showProblem(message, boxes) {
+        problem.textContent = message;
+        problem.hidden = false;
+        REQUIRED.forEach((f) => f.box().classList.remove("is-missing"));
+        boxes.forEach((b) => b.classList.add("is-missing"));
+        if (boxes.length) boxes[0].focus();
+      }
+
+      // Cleared as soon as the field is typed in, so the red does not sit
+      // there accusing somebody who has already fixed it.
+      //
+      // `input` alone: it fires on every keystroke, which is exactly when
+      // the complaint stops being true. `change` would only add a second
+      // firing on the way out of the box, which is not typing and tells us
+      // nothing `input` has not already said.
+      function clearMark(box) {
+        box.classList.remove("is-missing");
+        // The banner goes once nothing is still marked, rather than on the
+        // first keystroke — two missing fields should not lose the message
+        // when only one of them is filled.
+        if (!REQUIRED.some((other) => other.box().classList.contains("is-missing"))) {
+          problem.hidden = true;
+          problem.textContent = "";
+        }
+      }
+
+      REQUIRED.forEach(function (f) {
+        const box = f.box();
+        box.addEventListener("input", function () { clearMark(box); });
+      });
+
+      async function addToQueue() {
+        if (busy) return;
+        const lr = lrInput.value.trim();
+        const sender = senderInput.value.trim();
+        const to = receiver.value.trim();
+        let quantity = parseInt(qtyInput.value, 10);
+
+        // Everything that is missing, not merely the first — sending someone
+        // back four times for four blank boxes is four round trips.
+        const missing = REQUIRED.filter(function (f) {
+          const box = f.box();
+          return box === qtyInput
+            ? !(Number.isFinite(parseInt(box.value, 10)) && parseInt(box.value, 10) > 0)
+            : !box.value.trim();
+        });
+        if (missing.length) {
+          showProblem(
+            "Please fill in all required fields (LR Number, Sender, Receiver "
+            + "and Number of Boxes) before adding to the queue. Missing: "
+            + missing.map((f) => f.name).join(", ") + ".",
+            missing.map((f) => f.box()));
+          return;
+        }
+
+        // An LR can still reach here with letters in it: from a link that
+        // carried it pre-filled, where nothing was typed to filter, or from a
+        // queue saved before the box took digits only. Refused, not quietly
+        // stripped -- "LR12345" and "12345" may be different consignments,
+        // and only the person holding the paperwork knows which.
+        if (!/^\d+$/.test(lr)) {
+          showProblem(
+            `LR Number can contain digits only. "${lr}" has other characters in it.`,
+            [lrInput]);
+          return;
+        }
+
+        // One consignment, one LR. The same number twice in a day means a
+        // second set of labels for boxes that already have them, and at the
+        // far end two deliveries claiming to be the same one. The server
+        // refuses it too, for the row somebody else added a moment ago that
+        // this page has not seen yet.
+        //
+        // The row being corrected is skipped, or saving it unchanged would
+        // report the job as a duplicate of itself.
+        const clash = queue.findIndex(function (job) {
+          return job.id !== editingId
+            && job.lr.trim().toLowerCase() === lr.toLowerCase();
+        });
+        if (clash !== -1) {
+          showProblem(
+            `Duplicate LR Number. A consignment with LR Number "${queue[clash].lr}" `
+            + `is already in today's list, as row ${clash + 1} (added by `
+            + `${queue[clash].added_by}). Duplicate entries are not allowed.`,
+            [lrInput]);
+          return;
+        }
+
+        clearProblem();
+        // Capped on what is still to print, not per job: the browser has to
+        // build every card of a print, and ten jobs of a hundred is the same
+        // weight as one job of a thousand. What the row being corrected
+        // already holds is not counted against itself, or raising a job from
+        // 2 to 3 near the ceiling would be refused for boxes it is about to
+        // give back.
+        const editing = editingId === null ? null : jobById(editingId);
+        const held = editing && !editing.printed ? editing.qty : 0;
+        const room = MAX - totalStickers() + held;
+        if (room <= 0) {
+          countHint.textContent = `${MAX} stickers waiting to print — print some first`;
+          return;
+        }
+        quantity = Math.min(quantity, room);
+
+        const job = { lr: lr, sender: sender, receiver: to, qty: quantity };
+        // A correction keeps the row's place, who added it and its tick.
+        const answer = await call(
+          editingId === null ? "{{ url_for('sticker_queue_add') }}"
+                             : `{{ url_for('sticker_queue_list') }}/${editingId}`,
+          job);
+        if (!answer) return;                         // could not reach the server
+        if (!answer.ok) {
+          showProblem(answer.error, [lrInput]);
+          return;
+        }
+        // A new job does not open the preview; the row is there to click.
+        if (editingId === null) previewId = null;
+        remember(to);
+
+        // Ready for the next customer: the LR and the count change every
+        // time, the sender almost never does, and the receiver is a fair
+        // guess at nothing, so both of those are cleared with it.
+        // stopEditing re-renders the queue either way.
+        stopEditing(true);
+        renderSheet();
+        document.getElementById("lr").focus();
+      }
+
+      document.getElementById("queue-clear").addEventListener("click", function () {
+        if (!queue.length) return;
+        if (!window.confirm(
+              `Remove all ${queue.length} consignment(s) from today's list?\n\n`
+              + "The list is shared: this clears it for everyone.")) {
+          return;
+        }
+        previewId = null;
+        selected.clear();
+        stopEditing(true);
+        call("{{ url_for('sticker_queue_clear') }}", {});
+      });
+
+      // A long destination has to stay inside its blank row. The lines are
+      // absolutely positioned, so an overflowing one does not push the next
+      // one down — it runs off the right of the label instead, over the
+      // pre-printed rule. Only the lines that actually overflow are stepped
+      // down; shrinking all of them to suit the worst case would make every
+      // sticker harder to read for the sake of one.
+      function fitLongNames() {
+        sheet.querySelectorAll(".sticker-lr, .sticker-from, .sticker-to")
+          .forEach(function (line) {
+            line.style.fontSize = "";
+            let size = parseFloat(getComputedStyle(line).fontSize);
+            let guard = 0;
+            while (line.scrollWidth > line.clientWidth && size > 8 && guard < 40) {
+              size -= 0.5;
+              line.style.fontSize = size + "px";
+              guard++;
+            }
+          });
+      }
+
+      // --- lining the sheet up with the printer -------------------------
+      // Kept in the browser with the destinations, and for the same reason:
+      // it is a property of the machine sitting in front of the person, not
+      // of the company. Two offices with two printers need two answers, and
+      // neither should need a deploy.
+      const alignInputs = {
+        left: document.getElementById("align-left"),
+        top: document.getElementById("align-top"),
+        gap: document.getElementById("align-gap"),
+        pitch: document.getElementById("align-pitch"),
+        scale: document.getElementById("align-scale"),
+      };
+      const paperSelect = document.getElementById("align-paper");
+
+      function savedAlignment() {
+        try {
+          const raw = window.localStorage.getItem(ALIGN_STORE);
+          const saved = raw ? JSON.parse(raw) : {};
+          const values = Object.assign({}, ALIGN_DEFAULTS, saved);
+
+          // A browser that chose a paper before `auto` existed is moved onto
+          // it once, and only the paper — the offsets somebody tuned in front
+          // of a printer are left exactly as they are. Bumping the whole key
+          // would have thrown those away to change one field.
+          //
+          // Flagged rather than done every load, so choosing a named size
+          // afterwards is respected instead of being reset on the next visit.
+          if (raw && !values.paperAuto) {
+            values.paper = "auto";
+            values.paperAuto = true;
+            try {
+              window.localStorage.setItem(ALIGN_STORE, JSON.stringify(values));
+            } catch (e) { /* private window; it is corrected in memory anyway */ }
+          }
+          return values;
+        } catch (e) {
+          return Object.assign({}, ALIGN_DEFAULTS);
+        }
+      }
+
+      function applyAlignment(save) {
+        // Read from the boxes when they are on the page, and from what this
+        // browser last saved when they are not — a non-admin has no
+        // calibration bar, and everything below still has to work.
+        const stored = savedAlignment();
+        const values = {};
+        Object.keys(alignInputs).forEach(function (key) {
+          const box = alignInputs[key];
+          const n = parseFloat(box ? box.value : stored[key]);
+          // A blank or nonsense box falls back rather than writing NaN into
+          // the stylesheet, which would drop every value to the top corner.
+          values[key] = Number.isFinite(n) ? n : ALIGN_DEFAULTS[key];
+        });
+        // What the printer did to a line that left here 100mm long. If it
+        // came out at 114, everything it printed is 1.14 times too big and
+        // too far down, so the page is drawn at 100/114 to cancel it. Clamped
+        // because a typo of 10 or 1000 would otherwise make the sheet
+        // invisible or enormous with no obvious way back.
+        const measured = Math.min(200, Math.max(50, values.scale || 100));
+        const correction = 100 / measured;
+
+        sheet.querySelectorAll(".sticker-page").forEach(function (pg) {
+          pg.style.setProperty("--sticker-left", values.left + "mm");
+          pg.style.setProperty("--sticker-top", values.top + "mm");
+          pg.style.setProperty("--sticker-gap", values.gap + "mm");
+          pg.style.setProperty("--sticker-pitch", values.pitch + "mm");
+          pg.style.setProperty("--sheet-scale", correction);
+        });
+        if (save) {
+          // Carried through, or choosing an offset would forget the paper —
+          // and the one-time paper migration would run again and undo a
+          // deliberate choice on the next load.
+          values.paper = paperSelect ? paperSelect.value : stored.paper;
+          values.paperAuto = true;
+          try {
+            window.localStorage.setItem(ALIGN_STORE, JSON.stringify(values));
+          } catch (e) { /* private window; the sheet still prints */ }
+        }
+        values.paper = values.paper || (paperSelect ? paperSelect.value : stored.paper);
+        sheet.querySelectorAll(".sticker-stamp").forEach(function (el) {
+          el.textContent =
+            `paper ${values.paper || stored.paper} \u00b7 left ${values.left} \u00b7 ` +
+            `first line ${values.top} \u00b7 spacing ${values.gap} \u00b7 ` +
+            `pitch ${values.pitch} \u00b7 100mm printed as ${values.scale} ` +
+            `\u00b7 drawn at ${(correction * 100).toFixed(1)}%`;
+        });
+        if (!sheet.hidden) fitLongNames();
+      }
+
+      (function restoreAlignment() {
+        const saved = savedAlignment();
+        Object.keys(alignInputs).forEach(function (key) {
+          if (alignInputs[key]) alignInputs[key].value = saved[key];
+        });
+        if (paperSelect) {
+          paperSelect.value = PAPER_SIZES[saved.paper] ? saved.paper : "auto";
+        }
+        // Written now rather than at print time: the @page rule has to be in
+        // the document before the print dialog reads it.
+        applyPaper(false);
+      })();
+
+      Object.keys(alignInputs).forEach(function (key) {
+        if (!alignInputs[key]) return;
+        alignInputs[key].addEventListener("input", function () {
+          applyAlignment(true);
+        });
+      });
+
+      if (paperSelect) {
+        paperSelect.addEventListener("change", function () { applyPaper(true); });
+      }
+
+      // One sheet of plain paper, carrying the ruler and one label's values,
+      // rather than the whole batch. Lining a printer up should not cost
+      // nine sheets of stationery.
+      const testButton = document.getElementById("align-test");
+      if (testButton) testButton.addEventListener("click", function () {
+        // Something has to be on the sheet to line anything up against. An
+        // empty queue gets one throwaway label, drawn for this print only and
+        // never added to the queue.
+        const jobs = queue.length ? queue.slice() : [{
+          lr: document.getElementById("lr").value.trim() || "00000000",
+          sender: document.getElementById("sender").value.trim(),
+          receiver: receiver.value.trim(), qty: 1 }];
+        document.body.classList.add("is-test-print");
+        printJobs(jobs, function () {
+          // One page is enough to line a printer up against.
+          [...sheet.querySelectorAll(".sticker-page")].slice(1)
+            .forEach(function (pg) { pg.hidden = true; });
+        }, true);
+        document.body.classList.remove("is-test-print");
+      });
+
+      const resetButton = document.getElementById("align-reset");
+      if (resetButton) resetButton.addEventListener("click", function () {
+        Object.keys(alignInputs).forEach(function (key) {
+          if (alignInputs[key]) alignInputs[key].value = ALIGN_DEFAULTS[key];
+        });
+        if (paperSelect) paperSelect.value = ALIGN_DEFAULTS.paper;
+        applyPaper(true);
+        applyAlignment(true);
+      });
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        addToQueue();
+      });
+
+      // The ticked rows if any are ticked, otherwise every row not printed
+      // yet. Nothing is removed afterwards: the list changes only by Clear
+      // All or a row's delete, and empties itself at midnight.
+      printBtn.addEventListener("click", function () {
+        const ticked = selectedJobs();
+        printJobs(ticked.length ? ticked : pendingJobs());
+      });
+
+      // Today's list as it stands, then -- opened from a link that already
+      // carries everything, the whole point of accepting the values in the
+      // URL -- the job queues itself rather than waiting for a press. After
+      // the list, so the duplicate check sees what is already there.
+      renderQueue();
+      renderSheet();
+      call("{{ url_for('sticker_queue_list') }}").then(function () {
+        if (document.getElementById("lr").value.trim() && qtyInput.value.trim()) {
+          addToQueue();
+        }
+      });
+
+      // The cards are sized in millimetres, so a window resize cannot change
+      // whether they fit. A font arriving can: a line measured in the
+      // fallback face "fits", and then the real, wider face lands and it does
+      // not. document.fonts.ready alone was not enough -- it resolved at page
+      // load, before any sticker existed to ask for the font, so the face
+      // was only fetched later and nothing measured again. loadingdone fires
+      // every time a load finishes, however late.
+      if (document.fonts && document.fonts.addEventListener) {
+        document.fonts.addEventListener("loadingdone", function () {
+          if (!sheet.hidden) fitLongNames();
+        });
+      }
+    })();
+  </script>
+{% endblock %}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Gate Pass direct link keepalive, every 2 minutes
+
+[Timer]
+# Port mappings last an hour and are renewed every run, so a router that
+# reboots (and forgets them) is healed within two minutes. One minute after
+# boot for the same reason.
+OnBootSec=1min
+OnUnitActiveSec=2min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

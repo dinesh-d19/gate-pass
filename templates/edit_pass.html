@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ gate_pass.serial_no }}{% endblock %}
+
+{% block content %}
+  <h1>Correcting {{ gate_pass.serial_no }}</h1>
+
+  {# The point of the warning is that this pass has already been printed and
+     the goods have already gone. Somebody is holding the old version. #}
+  <div class="notice">
+    <span class="notice-icon">⚠</span>
+    <span>
+      This pass was issued on {{ gate_pass.issued_at|ist }} by
+      <strong>{{ gate_pass.prepared_by }}</strong> and may already be printed and
+      signed. Its number, its issue date and its preparer do not change, and
+      every correction is written to the audit log with the old value beside the
+      new one.
+    </span>
+  </div>
+
+  {% if history %}
+    {# What has already happened to this pass. The audit log has always held
+       it, but only somebody with a shell could read it — so a corrected pass
+       looked exactly like one that had never been touched, and "has this been
+       changed?" could not be answered by the people who needed to answer it. #}
+    <details class="card history" {% if history|length > 1 %}open{% endif %}>
+      <summary>History — {{ history|length }} entr{{ 'ies' if history|length != 1 else 'y' }}</summary>
+      <ol class="history-list">
+        {% for entry in history %}
+          <li>
+            <span class="history-when">{{ entry.created_at|ist }}</span>
+            <span class="pill {{ 'cancelled' if entry.action == 'cancel' else 'issued' }}">{{ entry.action }}</span>
+            <span class="history-detail">{{ entry.details }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </details>
+  {% endif %}
+
+  <form method="post" id="review-form" class="card">
+    <div class="grid-2">
+      {# Serial and issue date are shown, never posted: the database refuses to
+         change them (trg_gate_passes_no_serial_edit) and the issue date is when
+         the goods left, which is a fact rather than a field. #}
+      <div class="field">
+        <label>Gate Pass No</label>
+        <p class="read-field" title="A serial number never changes">{{ gate_pass.serial_no }}</p>
+      </div>
+      <div class="field">
+        <label>Issued</label>
+        <p class="read-field" title="When the goods left">{{ gate_pass.issued_at|ist }}</p>
+      </div>
+      <div class="field">
+        <label>Prepared by</label>
+        <p class="read-field" title="Who issued it — not who is correcting it">{{ gate_pass.prepared_by }}</p>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="field">
+        <label for="supplier_name">From</label>
+        <input type="text" id="supplier_name" name="supplier_name"
+               value="{{ gate_pass.supplier_name }}" required>
+      </div>
+      <div class="field">
+        <label for="customer_name">Customer</label>
+        <input type="text" id="customer_name" name="customer_name"
+               value="{{ gate_pass.customer_name }}" required>
+      </div>
+      <div class="field">
+        <label for="invoice_no">Document No</label>
+        <input type="text" id="invoice_no" name="invoice_no"
+               value="{{ gate_pass.invoice_no }}" required>
+      </div>
+      <div class="field">
+        <label for="invoice_date">Date</label>
+        <input type="text" id="invoice_date" name="invoice_date"
+               value="{{ gate_pass.invoice_date }}" placeholder="DD-MM-YYYY" required>
+      </div>
+      <div class="field">
+        <label for="vehicle_no">Vehicle No <span style="text-transform:none;letter-spacing:0">(optional)</span></label>
+        <input type="text" id="vehicle_no" name="vehicle_no" class="is-optional"
+               value="{{ gate_pass.vehicle_no }}" placeholder="KA 01 AB 1234">
+      </div>
+      <div class="field">
+        <label for="remarks">Remarks <span style="text-transform:none;letter-spacing:0">(optional)</span></label>
+        {# Two rows, matching the review screen: an existing remark is often
+           already two lines, and rows="1" hid the second behind a scrollbar. #}
+        <textarea id="remarks" name="remarks" rows="2" class="multiline is-optional"
+                  placeholder="Anything to note about this consignment">{{ gate_pass.remarks }}</textarea>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="items-editor" id="items-table">
+        <thead>
+          <tr>
+            <th>Sl No.</th>
+            <th>Item</th>
+            <th>Quantity</th>
+            <th>No. of Cartons</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in gate_pass['items'] %}
+          <tr>
+            <td class="sl-no">{{ loop.index }}</td>
+            <td><input type="text" name="item_name" value="{{ item.item_name }}" placeholder="Item name"></td>
+            <td class="col-qty-cell"><input type="text" name="quantity" value="{{ item.quantity }}"></td>
+            <td class="col-ctn-cell"><input type="text" name="cartons" value="{{ item.cartons }}"></td>
+            <td class="row-tools">
+              {# remove-row, not row-remove: the stylesheet has only ever had a
+                 rule for the former, so this button was unstyled from the day
+                 the screen was written. Nobody saw it because the two other
+                 screens with the same button spell it correctly. #}
+              <button type="button" class="remove-row" title="Remove this line"
+                      aria-label="Remove this line">&times;</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="table-actions">
+      <button type="button" id="add-row">+ Add item</button>
+      <span class="hint">A pass must keep at least one line.</span>
+      {# The same running totals as the review screen. On this screen they
+         matter more: the pass has already been printed, so a correction is
+         being checked against a piece of paper somebody is holding. #}
+      <span class="hint running-totals">
+        Total Qty <strong id="total-qty-display">0</strong>
+        <span class="totals-sep"></span>
+        Total Cartons <strong id="total-cartons-display">0</strong>
+      </span>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="primary">Save Changes</button>
+      {# NOT "Cancel". On every other screen in this app cancelling means
+         cancelling the GATE PASS, which is irreversible and keeps the number.
+         A button here meaning "discard my edits" would be the most dangerous
+         word on the page. #}
+      <a class="button quiet" href="{{ url_for('register') }}">Discard changes</a>
+    </div>
+  </form>
+
+  <script src="{{ static_url('js/items-editor.js') }}"></script>
+  <script>
+    // Correcting a pass that is already printed and signed, so the guard
+    // matters most here: losing a half-typed correction means doing it again
+    // against a piece of paper somebody is holding.
+    const editor = ItemsEditor.attach({
+      addButton: "#add-row",
+      guardUnsaved: true,
+    });
+
+    // Discard is a deliberate departure, not an accident, so it must not be
+    // challenged by the unsaved-changes prompt.
+    document.querySelectorAll("a.button.quiet").forEach((link) => {
+      link.addEventListener("click", () => editor.releaseGuard());
+    });
+  </script>
+{% endblock %}

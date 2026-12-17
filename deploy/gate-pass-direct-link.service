@@ -1,0 +1,10 @@
+[Unit]
+# Installed by deploy/enable-direct-link.sh, which fills in the path.
+# Do not edit the copy under /etc/systemd — a re-run overwrites it.
+Description=Gate Pass direct link: keep router ports forwarded and DuckDNS current
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 __APP_DIR__/deploy/direct-link-keepalive.py

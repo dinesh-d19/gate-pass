@@ -1,0 +1,337 @@
+{% extends "base.html" %}
+{% block title %}New Gate Pass{% endblock %}
+{% block content %}
+  {% with step = 1 %}{% include "_steps.html" %}{% endwith %}
+
+  {# The manual form is reached from here rather than from the nav. It is the
+     exception to this page, not a sixth section of the app: you come looking
+     for "new gate pass", find the drop zone is no use because there is no PDF,
+     and the way out is on the same screen. A nav tab put it at the same level
+     as Register and Reports and implied it was the ordinary route. #}
+  <div class="page-head page-head-split">
+    <h1>New Gate Pass</h1>
+    <a class="button" href="{{ url_for('manual_gate_pass') }}">
+      + Create Gate Pass
+    </a>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" id="upload-form">
+    <label class="dropzone" id="dropzone" for="invoice">
+      {# An inline SVG rather than an emoji: the emoji rendered at a different
+         size and weight on every machine in the office, and could not take the
+         accent colour on hover. #}
+      <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"
+           stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+           stroke-linejoin="round">
+        <path d="M16.5 17.5h1.75a3.75 3.75 0 0 0 .43-7.475 6 6 0 0 0-11.6-1.94A4.5 4.5 0 0 0 6.5 17.5h1"/>
+        <path d="M12 12v8"/>
+        <path d="m8.75 15.25 3.25-3.25 3.25 3.25"/>
+      </svg>
+      <div class="dropzone-title">Drag &amp; drop invoice PDFs or click to browse</div>
+      <div class="dropzone-sub">One file or a whole batch &mdash; PDFs only</div>
+      <input type="file" id="invoice" name="invoice" accept="application/pdf" multiple required>
+    </label>
+
+    <div id="file-panel" hidden>
+      <div class="file-panel-head">
+        <span id="file-count" class="file-count"></span>
+        <button type="button" id="clear-files" class="link-button">Clear</button>
+      </div>
+      <ul class="file-list" id="file-list"></ul>
+    </div>
+
+    <div class="progress-wrap" id="progress-wrap" hidden>
+      {# The truck pin rides the front edge of the fill, so where it is IS how
+         far the batch has got. aria-hidden: the text and percentage below say
+         the same thing in words, and role=progressbar says it to a screen
+         reader. #}
+      <div class="progress-track" id="progress-track" role="progressbar"
+           aria-label="Reading invoices" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="progress-bar progress-fill" id="progress-bar">
+          {# A drawn truck in a round pin, not the emoji: the emoji is a
+             different picture in a different colour on every PC. The pin is
+             centred on the fill's front edge and moves with it. #}
+          <span class="truck-indicator-wrapper" aria-hidden="true">
+            <svg class="truck-svg" viewBox="0 0 24 24" width="20" height="20" fill="none"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" focusable="false">
+              <rect x="1" y="3" width="15" height="13" rx="2" ry="2"></rect>
+              <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+              <circle class="truck-wheel" cx="5.5" cy="18.5" r="2.5"></circle>
+              <circle class="truck-wheel" cx="18.5" cy="18.5" r="2.5"></circle>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="progress-labels">
+        <span id="progress-text">Starting…</span>
+        <span id="progress-percent">0%</span>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="primary" id="submit-btn">Read Invoices</button>
+      <span class="hint" id="pick-error" hidden>Choose at least one PDF first.</span>
+    
+    </div>
+  </form>
+
+  <script>
+    const zone = document.getElementById("dropzone");
+    const input = document.getElementById("invoice");
+    const panel = document.getElementById("file-panel");
+    const list = document.getElementById("file-list");
+    const countEl = document.getElementById("file-count");
+    const submitBtn = document.getElementById("submit-btn");
+    const progressWrap = document.getElementById("progress-wrap");
+    const progressBar = document.getElementById("progress-bar");
+    const progressText = document.getElementById("progress-text");
+    const progressPercent = document.getElementById("progress-percent");
+    const progressTrack = document.getElementById("progress-track");
+
+    // Kept separately from the input so files dropped in more than one go add up
+    // instead of replacing each other.
+    let chosen = [];
+
+    // Some of the hint elements are optional and have come and gone from the
+    // markup. Setting .hidden on a missing one throws, and because that happened
+    // inside addFiles it killed the handler BEFORE render() ran -- so picking
+    // files updated nothing at all and the drop zone looked inert. Silence about
+    // an absent hint is fine; silence about the whole file list is not.
+    function toggle(id, hidden) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = hidden;
+    }
+
+    function humanSize(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+      return (bytes / 1024 / 1024).toFixed(1) + " MB";
+    }
+
+    function render() {
+      panel.hidden = chosen.length === 0;
+      countEl.textContent = chosen.length === 1
+        ? "1 file selected"
+        : `${chosen.length} files selected`;
+      list.innerHTML = "";
+      chosen.forEach((file, i) => {
+        const li = document.createElement("li");
+        li.className = "file-row";
+        li.dataset.index = i;
+        li.innerHTML = `
+          <span class="file-state" data-state="waiting">•</span>
+          <span class="file-name"></span>
+          <span class="file-size">${humanSize(file.size)}</span>`;
+        li.querySelector(".file-name").textContent = file.name;
+        list.appendChild(li);
+      });
+      submitBtn.textContent = chosen.length > 1
+        ? `Read ${chosen.length} Invoices` : "Read Invoice";
+    }
+
+    function addFiles(fileList) {
+      for (const file of fileList) {
+        const duplicate = chosen.some(
+          (f) => f.name === file.name && f.size === file.size);
+        if (!duplicate) chosen.push(file);
+      }
+      if (chosen.length) {
+        toggle("pick-error", true);
+        toggle("pick-hint", false);
+      }
+      render();
+    }
+
+    input.addEventListener("change", () => {
+      addFiles(input.files);
+      input.value = "";   // so re-picking the same file still registers
+    });
+
+    document.getElementById("clear-files").addEventListener("click", () => {
+      chosen = [];
+      render();
+    });
+
+    ["dragenter", "dragover"].forEach((evt) =>
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.add("dragover");
+      }));
+
+    ["dragleave", "drop"].forEach((evt) =>
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.remove("dragover");
+      }));
+
+    zone.addEventListener("drop", (e) => {
+      if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    });
+
+    function setProgress(done, total) {
+      const pct = total === 0 ? 0 : Math.round((done / total) * 100);
+      progressBar.style.width = pct + "%";
+      progressPercent.textContent = pct + "%";
+      progressTrack.setAttribute("aria-valuenow", String(pct));
+      progressText.textContent = `Reading invoice ${Math.min(done + 1, total)} of ${total}`;
+    }
+
+    function markRow(i, state, title) {
+      const row = list.querySelector(`[data-index="${i}"]`);
+      if (!row) return;
+      const badge = row.querySelector(".file-state");
+      badge.dataset.state = state;
+      badge.textContent = state === "done" ? "✓" : state === "attention" ? "!" : "×";
+      if (title) row.title = title;
+    }
+
+    // The chosen files live in `chosen`, not in the input — the input is cleared
+    // after every pick so re-selecting the same file still fires a change. That
+    // leaves the input empty, so the browser's own `required` check would block
+    // submit with "Please select one or more files" even though files ARE
+    // selected. JavaScript does the checking from here on; the `required`
+    // attribute stays in the markup for the no-JS path, where the input really
+    // does hold the files.
+    const form = document.getElementById("upload-form");
+    form.noValidate = true;
+
+    // Files are sent one at a time so the bar tracks work actually finished,
+    // not bytes in flight. Without JS the form still posts them all at once.
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!chosen.length) {
+        toggle("pick-error", false);
+        toggle("pick-hint", true);
+        return;
+      }
+      toggle("pick-error", true);
+
+      submitBtn.disabled = true;
+      progressWrap.hidden = false;
+      progressTrack.classList.add("is-driving");
+      setProgress(0, chosen.length);
+
+      // Read several at once, save strictly in the picked order.
+      //
+      // Reading an invoice is the slow part; saving its draft takes
+      // milliseconds. The Drafts list shows drafts in the order they were
+      // SAVED, and reads finish in any order -- a small PDF overtakes a large
+      // one picked before it -- so reading and saving were split. Up to four
+      // files are read at a time (/upload/read, which saves nothing), and each
+      // draft is saved (/upload/commit) only once every file picked before it
+      // has been, so the list always matches the pile it was read from.
+      //
+      // Four, not more: past the number of server workers the extra requests
+      // only queue, each holding an uploaded file in memory while it waits.
+      const CONCURRENT_READS = 4;
+      let failures = 0;
+      let started = 0, finished = 0;
+      // Indexed rather than appended, so the drafts stay in the order the
+      // files were chosen however the responses come back. Issuing spends
+      // serial numbers in this order, and a gate pass book that jumps about
+      // is a gate pass book nobody trusts.
+      const draftIdByIndex = new Array(chosen.length).fill(null);
+      // Per file: undefined while it is being read, a signed token once read,
+      // null if it could not be read at all.
+      const readResult = new Array(chosen.length).fill(undefined);
+      let nextToSave = 0;
+      let saving = Promise.resolve();
+
+      // Save every draft that is next in line and ready, one after another.
+      // Called after each read; chained, so saves never overlap or reorder.
+      function saveInOrder() {
+        saving = saving.then(async function () {
+          while (nextToSave < chosen.length && readResult[nextToSave] !== undefined) {
+            const i = nextToSave++;
+            if (readResult[i] !== null) {
+              const body = new FormData();
+              body.append("token", readResult[i]);
+              try {
+                const res = await fetch("{{ url_for('upload_commit') }}", { method: "POST", body });
+                const data = await res.json();
+                if (!data.ok) {
+                  markRow(i, "failed", data.error || "could not be saved");
+                  failures++;
+                } else {
+                  markRow(i, data.problem ? "attention" : "done", data.problem || "");
+                  draftIdByIndex[i] = data.draft_id;
+                }
+              } catch (err) {
+                markRow(i, "failed", String(err));
+                failures++;
+              }
+            }
+            setProgress(++finished, chosen.length);
+          }
+        });
+        return saving;
+      }
+
+      async function readNext() {
+        while (true) {
+          const i = started++;
+          if (i >= chosen.length) return;
+          const body = new FormData();
+          body.append("invoice", chosen[i]);
+          try {
+            const res = await fetch("{{ url_for('upload_read') }}", { method: "POST", body });
+            const data = await res.json();
+            if (!data.ok) {
+              markRow(i, "failed", data.error || "could not be read");
+              failures++;
+              readResult[i] = null;
+            } else {
+              readResult[i] = data.token;
+            }
+          } catch (err) {
+            markRow(i, "failed", String(err));
+            failures++;
+            readResult[i] = null;
+          }
+          saveInOrder();
+        }
+      }
+
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENT_READS, chosen.length) }, readNext));
+      await saveInOrder();
+      const draftIds = draftIdByIndex.filter((id) => id !== null);
+
+      // Parked: the engine bounce is for work in progress, and a truck still
+      // bouncing at 100% reads as "not done yet".
+      progressTrack.classList.remove("is-driving");
+      progressText.textContent = failures
+        ? `Finished — ${failures} could not be read`
+        : "Finished";
+
+{% if can('can_review_drafts') %}
+      // Reviewing is on for this account: stop at the draft list so the parse
+      // can be checked before a number is spent on it.
+      window.location = "{{ url_for('drafts') }}";
+{% else %}
+      // No draft step for this account. Hand the parsed invoices straight to
+      // the issue route, which allocates the numbers in one transaction and
+      // redirects to the print preview. Posted as a real form so the browser
+      // sends its Origin header — the app rejects cross-site writes, and a
+      // bare fetch() here would look like one.
+      if (!draftIds.length) { submitBtn.disabled = false; return; }
+      progressText.textContent = "Issuing…";
+      const issue = document.createElement("form");
+      issue.method = "post";
+      issue.action = "{{ url_for('issue_drafts') }}";
+      for (const id of draftIds) {
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = "draft_id";
+        field.value = id;
+        issue.appendChild(field);
+      }
+      document.body.appendChild(issue);
+      issue.submit();
+{% endif %}
+    });
+
+    render();
+  </script>
+{% endblock %}

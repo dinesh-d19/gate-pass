@@ -1,0 +1,176 @@
+{# One printed page of one gate pass, shared by the single and batch print
+   pages so the two can never drift apart. Everything it needs is passed in;
+   `with context` at the import site gives it url_for and settings. #}
+  {# One card = one printed page of one gate pass. A long invoice prints as
+     several pages, all carrying the SAME serial number — it is one gate pass,
+     not two, so the number is never suffixed or split. #}
+  {% macro pass_card(gate_pass, page_items, page_no, page_total) %}
+    {# Whether this page carries the totals strip decides how much room is left
+       for the signature, so it is worked out once here and put on the pass as
+       a class. Only a page that actually shows the strip pays for it. #}
+    {% set qty_on = settings.show_total_qty == '1' %}
+    {% set cartons_on = settings.show_total_cartons == '1' %}
+    {% set has_totals = page_no == page_total
+                        and (qty_on or cartons_on or gate_pass.vehicle_no) %}
+    <div class="pass{% if has_totals %} with-totals{% endif %}">
+      {# A cancelled pass still exists, still holds its number and still prints
+         — the register never deletes one. So the paper has to say what it is,
+         or a cancelled copy in a drawer is indistinguishable from a live one.
+         Stored lower case: the column has a CHECK constraint allowing only
+         'issued' and 'cancelled'. #}
+      {% if gate_pass.status == 'cancelled' %}
+        <div class="cancelled-watermark" aria-hidden="true">CANCELLED</div>
+      {% endif %}
+      <div class="pass-head">
+        <img class="logo" src="{{ url_for('static', filename='img/acme-logo.png') }}"
+             alt="{{ settings.company_name }}">
+        <h1>Gate Pass</h1>
+        {# Labels sit in fixed-width spans so the colons line up down the block.
+           The colon is OUTSIDE the span deliberately: inside it, it would follow
+           the label text and move with its length, which is the thing being
+           fixed. #}
+        <div class="serial">
+          <div><span class="key key-serial">Serial No.</span>: <strong>{{ gate_pass.serial_no }}</strong></div>
+          {# The date the pass was ISSUED, off the record — not today's date at
+             render time. A pass is a document: reprinting FZ-00027 next year
+             must produce the same sheet it produced the day it was raised, and
+             `datetime.now()` would quietly restamp it. For a pass being printed
+             as it is issued, which is the normal case, this IS today. #}
+          <div><span class="key key-serial">Issue Date</span>: <strong>{{ gate_pass.issued_at|as_day_month_year }}</strong></div>
+          {% if page_total > 1 %}
+            <div class="page-of">Page {{ page_no }} of {{ page_total }}</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <table class="meta-box">
+        <tr>
+          <td class="meta-label">From :<br><strong>{{ gate_pass.supplier_name }}</strong></td>
+          <td class="meta-label">Customer :<br><strong>{{ gate_pass.customer_name }}</strong></td>
+        </tr>
+      </table>
+      <table class="meta-box meta-box-tall">
+        <tr>
+          {# "Document No", not "Invoice No": a pass is raised against a tax
+             invoice OR a stock transfer memo, and a memo has a TO number
+             rather than an invoice number. One neutral label covers both.
+             Date sits under it so the whole provenance of the pass — which
+             document, and when — reads as one block. #}
+          <td>
+            <div><span class="key key-doc">Document No</span>: <strong>{{ gate_pass.invoice_no }}</strong></div>
+            <div><span class="key key-doc">Date</span>: <strong>{{ gate_pass.invoice_date }}</strong></div>
+          </td>
+          {# Prints whatever was typed on the review screen, and stays empty
+             when nothing was — so the box is still there to be written in by
+             hand at the gate. Never parsed from the invoice: a remark is a note
+             about the consignment, and no invoice carries one. #}
+          <td class="remarks-cell"><span class="remarks-label">Remarks :</span><span class="remarks-body">{% if gate_pass.remarks %}<strong>{{ gate_pass.remarks | line_breaks }}</strong>{% endif %}</span></td>
+        </tr>
+      </table>
+
+      {# The row height is written in here rather than left to the layout to
+         work out. A flex-stretched table re-divides its rows whenever the
+         printable page height changes — a different paper size, margins or a
+         "fit to page" setting — which is what made the same pass print with
+         tall warped rows on one machine and correct ones on another. #}
+      {% set rows = page_rows(page_items|length) %}
+      <table class="items-table" style="--row-h: {{ row_height_mm(rows, has_totals) }}mm">
+        <thead>
+          <tr>
+            <th class="col-sl">Sl No.</th>
+            <th class="col-item">Item Name</th>
+            <th class="col-qty">Quantity</th>
+            <th class="col-ctn">No.of Cartons</th>
+          </tr>
+        </thead>
+        <tbody>
+          {# Every budgeted row is drawn, so the ruled box and its column
+             dividers run the full height of the item area exactly like the
+             printed form. Only the rows carrying an item get `item-row`, and
+             only that class draws a horizontal rule — the blank rows below
+             keep the vertical dividers and nothing else.
+
+             `rows` is the height budget: it divides ITEM_BODY_MM into --row-h
+             above, so a 3-item pass gets roomy 6.27mm rows and a full 26-item
+             pass tightens to 5.30mm and still fits on the sheet.
+
+             Sl No. runs straight through the pass: page 2 of a 32-item pass
+             starts at 27, not back at 1. #}
+          {% for r in range(1, rows + 1) %}
+            {% set entry = page_items[r - 1] if r - 1 < page_items|length else None %}
+            <tr{% if entry %} class="item-row"{% endif %}>
+              <td class="col-sl">{{ entry[0] if entry else '' }}</td>
+              <td class="col-item">{{ entry[1].item_name if entry else '' }}</td>
+              <td class="col-qty">{{ entry[1].quantity if entry else '' }}</td>
+              <td class="col-ctn">{{ entry[1].cartons if entry else '' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        {# The totals belong to the table, not beside it. As a strip underneath
+           they were a floating line whose numbers did not sit under the columns
+           they totalled; in a tfoot they land in the Quantity and No. of
+           Cartons columns exactly, and the ruled box closes under them.
+           Its height comes out of the table's own budget (db.TOTALS_ROW_MM), so
+           the item rows tighten by a fraction of a millimetre rather than the
+           signature block losing its room or an item being pushed off a full
+           page. #}
+        {% if has_totals %}
+          <tfoot>
+            <tr class="totals-row">
+              <td class="col-sl"></td>
+              {# The flex row goes on a div INSIDE the cell, never on the td.
+                 A td with display:flex stops being a table-cell: it drops out
+                 of the column grid, and its share of the ruled border goes
+                 with it — the rule above the totals ended halfway across. The
+                 same trap is documented on .actions-cell in register.html. #}
+              <td class="col-item">
+                <div class="totals-line">
+                  {# Only when there is one. An empty "Vehicle :" reads as a
+                     vehicle nobody recorded, which is a different claim from a
+                     consignment that did not travel by road. #}
+                  {% if gate_pass.vehicle_no %}
+                    <span class="totals-vehicle">Vehicle&nbsp;<strong>{{ gate_pass.vehicle_no }}</strong></span>
+                  {% else %}<span></span>{% endif %}
+                  <span class="totals-label">Total</span>
+                </div>
+              </td>
+              <td class="col-qty">{% if qty_on %}<strong>{{ gate_pass.total_qty }}</strong>{% endif %}</td>
+              {# Cartons are often written in by hand at the gate, so they are
+                 only totalled when some were actually typed — a bold 0 under a
+                 column of blanks reads as a count, not as "not counted yet". #}
+              <td class="col-ctn">{% if cartons_on and gate_pass.total_cartons != '' %}<strong>{{ gate_pass.total_cartons }}</strong>{% endif %}</td>
+            </tr>
+          </tfoot>
+        {% endif %}
+      </table>
+
+      {# Totals and signatures are one block, pinned to the bottom of the pass
+         by a single margin-top:auto on the wrapper. They used to be two, each
+         with its own auto margin, which shares the leftover space out BETWEEN
+         them and floats the totals somewhere in the middle of the page.
+
+         Rendered on the LAST page only. On a two-page pass the signature has to
+         be at the end of the thing being signed, not on both halves as if each
+         were a document in its own right. Page 1 says "Page 1 of 2" in its
+         header, so a sheet on its own is still identifiable. #}
+      <div class="pass-end">
+        {% if page_no == page_total %}
+          {# One footer holding both names, so they sit on the same baseline
+             across the foot of the pass. "Prepared by" used to be a separate
+             line BELOW this block, which put it 2.88mm lower than "Authorised
+             by" and cost a whole row of the space the authoriser needs to sign
+             in. #}
+          <div class="pass-foot">
+            {# Who generated the pass is a record, not a signature — hence no
+               rule above it, and the quiet styling. #}
+            <div class="prepared-by">Prepared by: {{ gate_pass.prepared_by }}</div>
+            {# Only the authoriser signs, so only they get a rule. #}
+            <div class="foot-side foot-right">
+              <div class="sign-line"></div>
+              <div>Authorised by</div>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  {% endmacro %}

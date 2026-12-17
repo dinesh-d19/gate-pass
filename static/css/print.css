@@ -1,0 +1,616 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  color: #000;
+  /* Matches --paper in style.css. The old #ccc was a hard mid-grey that had
+     nothing to do with the rest of the app, and it made the sheet look dingy
+     by contrast rather than clean. Screen only: @media print sets its own. */
+  background: #f8fafc;
+}
+
+/* Screen-only chrome above the sheet. Hidden by @media print, so none of this
+   affects the printed geometry below. */
+.toolbar {
+  padding: 11px 18px;
+  background: #fff;
+  border-bottom: 1px solid #e4e1db;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  color: #45454e;
+}
+
+.toolbar .tb-primary {
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 18px;
+  border-radius: 7px;
+  border: 1px solid #0f172a;
+  background: #0f172a;
+  color: #fff;
+}
+.toolbar .tb-primary:hover { opacity: .88; }
+
+.toolbar .tb-serial {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.toolbar .tb-sep, .toolbar .tb-meta { color: #64748b; font-size: 13px; }
+
+/* The onward step. A button, not a link in the corner: after printing there IS
+   a next thing to do, and the operator should not have to hunt for it. */
+.toolbar .tb-next {
+  padding: 7px 15px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-weight: 600;
+  text-decoration: none;
+  color: #0f172a;
+}
+.toolbar .tb-next:hover { background: #f1f5f9; color: #0f172a; }
+
+/* Nothing in this bar is underlined. "New Gate Pass" carried no class at all,
+   so it got the browser's default underline while everything beside it was a
+   button — it read as the odd one out rather than as the quiet option. */
+.toolbar a { text-decoration: none; }
+
+.toolbar a:not(.tb-next) {
+  padding: 7px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+  color: #334155;
+}
+.toolbar a:not(.tb-next):hover { background: #f1f5f9; color: #0f172a; }
+
+/* Once the sheet has gone to the printer. */
+.toolbar .tb-next.ready {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #fff;
+}
+
+.toolbar .tb-done {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #2f7a43;
+}
+.toolbar .tb-spacer { flex: 1; }
+
+.toolbar a {
+  color: #334155;
+  font-size: 13.5px;
+  /* No underline. This rule sits after the toolbar button styling and was
+     quietly putting one back on "New Gate Pass", which is why it read as the
+     odd one out beside two buttons. */
+  text-decoration: none;
+}
+.toolbar a:hover { color: #0f172a; }
+
+/* Full paper size with the margin as padding — see the @page note on the print
+   pages. box-sizing: border-box keeps the content box at 283x196mm, which is
+   what every measurement in this file assumes. */
+.sheet {
+  width: 297mm;
+  height: 210mm;
+  padding: 7mm;
+  margin: 10mm auto;
+  background: #fff;
+  display: flex;
+  /* A card lifted off the page, not a box with a dark halo. The old flat
+     0 0 4px at 25% read as a grey outline once the backdrop went light. */
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .08), 0 8px 24px rgba(15, 23, 42, .06);
+  border-radius: 2px;
+}
+
+.sheet.single {
+  width: 148mm;   /* A5 portrait; 134mm of content once the 7mm padding is off */
+}
+
+/* The left padding is a punch margin, and BOTH halves need one.
+   The sheet is cut down the middle, so the right-hand pass's left edge is the
+   cut line, not the paper edge — filing it needs the same clear strip as its
+   neighbour. 15mm clears a standard two-hole punch (holes centred 12mm in).
+   It is padding on the pass rather than a gap on the sheet, because a gap
+   would only separate the two halves and leave the outer edges bare. */
+.pass {
+  width: 50%;
+  height: 100%;
+  padding: 4mm 5mm 4mm 15mm;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* The watermark is positioned against THIS box. Without it the absolute
+     element escapes to the page and both copies stack their watermark in the
+     middle of the sheet, across the cut line. */
+  position: relative;
+}
+
+/* Says what the paper is. A cancelled pass keeps its number and stays in the
+   register — nothing deletes one — so a printed copy has to carry the fact on
+   its face, or it is indistinguishable from a live pass in a drawer.
+   Sized in pt, not rem: this sheet is measured in millimetres and a rem
+   depends on a root font size that print styling has no reason to fix. */
+.cancelled-watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-30deg);
+  font-size: 34pt;
+  font-weight: 800;
+  letter-spacing: 3pt;
+  /* Light enough to read the item names straight through it. */
+  color: rgba(220, 38, 38, .25);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 100;
+  /* Browsers drop colours when printing unless told otherwise, and a
+     watermark that vanishes on paper is worse than none — the screen would
+     say cancelled and the document in somebody's hand would not. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.sheet.single .pass {
+  width: 100%;
+}
+
+/* The gap between the two copies, and nothing else.
+   It used to draw a dashed line down the middle as a cut guide. On a printed
+   pass that line reads as part of the document rather than an instruction to
+   the person holding the scissors, so it is now plain white space. The element
+   stays: it is what holds the two copies apart. */
+.cut-line {
+  margin: 4mm 0;
+}
+
+.pass-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 2mm;
+}
+
+/* The real Acme lockup. Sized by width so the "LUXURY DESIGNER FANS" and
+   "SINCE 2012" lines below the wordmark stay legible on an A5 half. */
+.logo {
+  width: 30mm;
+  height: auto;
+  flex: none;
+  align-self: flex-start;
+}
+
+/* The document title. Uppercase, tracked and heavy, the way an official form
+   is set.
+
+   The font stack is deliberate: Inter, Roboto and Montserrat are used IF the
+   machine has them, and it falls back through the system UI faces to Arial.
+   They are not fetched from a CDN. A print stylesheet cannot afford a webfont
+   that may or may not arrive — the office server has no guaranteed route to
+   the internet, and a font swapping in mid-print changes the width of the
+   title, which is centred between the logo and the serial number.
+
+   No rule under it. It carried `text-decoration: underline` to match the old
+   paper form, which read as cramped once the title was tracked and set in
+   caps — the weight and letter-spacing already mark it as the title, and a
+   line under it only competes with the boxed rows below.
+
+   `margin-right: -0.18em` cancels the trailing letter-space. letter-spacing
+   adds a gap after the FINAL letter too, so the text box is wider than the
+   glyphs and a centred title sits visibly left of centre. */
+.pass-head h1 {
+  font-family: "Inter", "Roboto", "Montserrat", "Segoe UI", "Helvetica Neue",
+               Arial, sans-serif;
+  font-size: 11pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  margin-right: -0.18em;
+  line-height: 1.25;
+  margin-top: 0;
+  margin-bottom: 0;
+  margin-left: 0;
+  align-self: center;
+  white-space: nowrap;   /* "GATE PASS" must never break across two lines */
+}
+
+/* Left-aligned inside, but still flush right on the page: .pass-head is a
+   flex row with space-between, so this block sits at the right edge whatever
+   its contents do. It has to be left-aligned internally or the fixed-width
+   labels below cannot line their colons up — right-aligning each line would
+   put the colons wherever the values happen to end. */
+.serial {
+  font-size: 7.5pt;
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* A fixed-width label, so the colon after it always lands at the same offset.
+   Two widths because the two blocks have different longest labels, and each is
+   set to its own longest plus a little air — one shared width would leave a
+   gap under the shorter block's label for no reason.
+
+   `min-width`, not `width`: if a label ever outgrows the figure the colon
+   moves right rather than the text overlapping it. */
+.key {
+  display: inline-block;
+  min-width: 17mm;      /* "Document No" */
+}
+
+.key-serial {
+  min-width: 15.5mm;    /* "Issue Date" */
+}
+
+table.meta-box {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1.2mm;
+  font-size: 7.5pt;
+}
+
+table.meta-box td {
+  border: 1px solid #000;
+  padding: 1mm 2mm;
+  width: 50%;
+  vertical-align: top;
+}
+
+/* Document No and Date stacked on the left, Remarks matching it on the right.
+   The two cells are the same height because they are cells of one row — the
+   Remarks box is empty, so its height comes entirely from its neighbour, and
+   min-height keeps it worth writing in even if the left side is ever shorter. */
+table.meta-box-tall td {
+  min-height: 10mm;
+  padding-top: 1.4mm;
+  padding-bottom: 1.4mm;
+  line-height: 1.45;
+}
+
+/* Nothing is printed in it: remarks are added by hand at the gate, like the
+   cartons column. The label sits at the top so the space below is clear. */
+.remarks-cell {
+  vertical-align: top;
+  /* Typed newlines arrive as <br>, so the cell must be allowed to wrap — but
+     not without limit. The pass is a FIXED height and the footer sits at the
+     bottom of it; an unbounded remark would push the signature line off the
+     page and take the cut line with it. The real cap is on .remarks-body
+     below, which is what actually holds the table row to its height; this is
+     a backstop. */
+  overflow: hidden;
+}
+
+/* A hanging indent for a remark that runs to more than one line, so the later
+   lines sit under the start of the text instead of sliding back under the word
+   "Remarks".
+   Done with a float rather than padding-left plus a negative text-indent. That
+   is the usual trick, and here it silently half-worked: `tbody td` sets its
+   padding with !important, so the padding half was ignored while the indent
+   half was not, and the label ended up hanging outside the cell entirely,
+   overlapping its neighbour. It measured almost correct, which is worse than
+   measuring wrong.
+   Floating the label needs no width for it and nothing to keep in step. The
+   body sits beside the float and, because overflow starts a new block
+   formatting context, EVERY one of its lines starts at the same place. */
+/* The gap after the colon is padding, not a non-breaking space in the
+   markup: the pass text is read back by tests and by exports, and a
+   stray \u00a0 in it is invisible on paper and wrong everywhere else. */
+.remarks-label { float: left; padding-right: 1mm; }
+.remarks-body  {
+  display: block;
+  overflow: hidden;
+  /* Two lines, and no more, because this box shares a table row with the
+     Document No / Date box beside it and that box is two lines tall. A third
+     line grows the row, pushes the item table down, and overflows the pass by
+     about 12px — the bottom of the last item row and part of the signature
+     line simply vanish, because .pass is overflow:hidden and says nothing.
+     Caught by the browser test that checks the pass does not overflow.
+     1.45em is the line-height set above, so this is exactly two lines. */
+  max-height: 2.9em;
+}
+
+/* The item table is rigid on purpose.
+   It used to be `flex: 1`, which let the browser share the leftover page height
+   out across the rows. That meant the SAME gate pass printed with different row
+   heights on different machines — a shorter printable page (Letter paper, wider
+   margins, "fit to page") squeezed the rows, a taller one stretched them to
+   nearly 8.5mm, warping the table. Measured: 5.60mm at a 170mm page vs 8.47mm
+   at 230mm, a 51% swing on identical HTML.
+   Now the height of a row is computed on the server from a fixed body height
+   and written into the page as `--row-h`, so a row is exactly as tall as it is
+   meant to be whatever the paper is doing. Do not put `flex` back on it. */
+table.items-table {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  border: 1px solid #000;
+  font-size: 7pt;
+  flex: none !important;
+  table-layout: fixed !important;
+}
+
+table.items-table th,
+table.items-table td {
+  padding: 0 1.5mm;
+  border-left: 1px solid #000;
+}
+
+table.items-table th:first-child,
+table.items-table td:first-child {
+  border-left: none;
+}
+
+table.items-table thead th {
+  border-bottom: 1px solid #000;
+  padding: 0.8mm !important;
+  vertical-align: middle !important;
+  box-sizing: border-box !important;
+  /* 6.2pt, not 7pt: "No.of Cartons" is the longest heading and has to fit
+     inside a 12% column (15.7mm). At 6.5pt it needed 16.1mm and spilled past
+     its border — headings are nowrap, so they overflow rather than wrap. */
+  font-size: 6.2pt;
+  line-height: 1.1;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;   /* a wrapped heading would undo the tighter height */
+}
+
+/* The item column is the odd one out: the HEADING is centred like the others,
+   but the names underneath are left-aligned and indented, so a column of
+   product names reads down the page as a list instead of a ragged zigzag.
+   Set on .col-item (heading) and overridden on td.col-item (cells) below. */
+
+/* Roomier item rows.
+   `height` here is a FLOOR, not the row height: the table is `flex: 1` inside a
+   fixed-height pass, so the spare space in the box is shared out across however
+   many rows are drawn. That is what makes the rows breathe — with the usual
+   15-20 items, 20 rows are drawn and each comes out around 7.3mm (~27px); a
+   full 26-item pass draws 26 and they settle back to about 5.6mm so the pass
+   still prints on one sheet.
+   Do NOT raise this to the comfortable height. Setting `height: 7mm` here made
+   a 26-item pass 233mm tall inside a 196mm sheet — the table cannot shrink a
+   row below its stated height, so the last items fell off the page. */
+/* Fixed, not elastic. `--row-h` comes from the server (db.print_row_height_mm)
+   and is the same for every row on the page; `max-height` plus `overflow` mean
+   an unusually long value can never push its row taller than the others. */
+table.items-table tbody td {
+  height: var(--row-h, 5.49mm) !important;
+  max-height: var(--row-h, 5.49mm) !important;
+  overflow: hidden !important;
+  /* 0.85mm vertical, not 1mm. This is the row's HARD FLOOR — a row cannot be
+     shorter than its padding plus its line box, whatever --row-h asks for. At
+     1mm the floor was 5.22mm, and 26 of those no longer fit once the header
+     grew a line, so a full pass overflowed by 1.06mm with nothing able to give.
+     The 2mm sides are untouched; they are what keeps text off the borders. */
+  padding: 0.85mm 2mm !important;
+  line-height: 1.2 !important;
+  vertical-align: middle !important;
+  box-sizing: border-box !important;
+}
+
+/* Horizontal rules are drawn per row, not on the table, so they appear only
+   where there is something to rule off. Every budgeted row is rendered — that
+   is what carries the column dividers (border-left on the cells) down the full
+   height of the box, matching the printed form — but only the rows that carry
+   an item get `item-row`, so the blank ones below the list keep the vertical
+   lines and draw no horizontal one.
+   Doing this with a fixed-height container and background-image gradients was
+   the other option; it was rejected because the gradient stops would restate
+   the 8/68/12/12 column widths in a second place, and any change to a column
+   would silently slide the painted lines off the real cell edges. */
+table.items-table tbody tr.item-row td {
+  border-bottom: 1px solid #000;
+}
+
+/* The number columns are shrink-to-fit: their width is set by the heading text
+   ("No.of Cartons" is the widest thing that ever appears in that column, not
+   the digits underneath), so the padding and heading size above are what let
+   them be this narrow. Everything freed up goes to Item, which carries names
+   like "ERECTION COMMISSIONING AND INSTALLATION SERVICES" and must not wrap.
+   Narrow these further and a heading wraps to two lines, which makes the header
+   taller — the opposite of what is wanted. */
+.col-sl { width: 7%; text-align: center; }
+.col-item { width: 66%; text-align: center; }
+.col-qty { width: 13%; text-align: center; }
+.col-ctn { width: 14%; text-align: center; }
+
+/* Numeric cells hug their column horizontally. Only the side padding is set
+   here — using the `padding` shorthand would silently reset the vertical
+   padding these cells inherit from the tbody rule above, and this selector is
+   more specific, so the rows would quietly lose their breathing room. */
+table.items-table td.col-sl,
+table.items-table td.col-qty,
+table.items-table td.col-ctn {
+  padding-left: 2mm;
+  padding-right: 2mm;
+}
+
+/* The names themselves read left-aligned, indented off the column divider,
+   while the heading above them stays centred. 3mm rather than the 12px asked
+   for: this stylesheet is in millimetres because px in print depends on the
+   rendering DPI, and 3mm is 11.3px — the same indent, stated in the unit the
+   rest of the page geometry is measured in. padding-left only, never the
+   shorthand, or these cells lose the vertical padding they inherit. */
+table.items-table td.col-item {
+  text-align: left;
+  /* A name is never allowed to wrap, and this is load-bearing, not cosmetic.
+     `max-height` does NOT constrain a table cell: a name that wraps to two
+     lines makes its row taller, and enough of those push the last item off the
+     bottom of the page — silently, because the pass is `overflow: hidden`.
+     That is exactly what the punch margin caused before this line existed.
+     With nowrap the row height is fixed by construction, and a name too long
+     for its column is visibly cut with an ellipsis instead. A truncated name
+     an operator can see beats a missing row nobody notices. */
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* 2mm, not 3mm. The punch margin took 10mm out of every pass, and on A5 —
+     the narrower of the two layouts — that left the item cell's content box at
+     69.88mm against the 70.76mm the longest real product name needs. It wrapped
+     to two lines, and a wrapped name makes the ROW taller: `max-height` does
+     not constrain a table cell, so the whole page grew and overflowed by
+     6.35mm. The millimetre came back off the indent. */
+  /* !important is not decoration here: the tbody rule above sets
+     `padding: 1mm 2mm !important`, and an ordinary padding-left loses to it
+     however specific this selector is. Without it the indent measures 2mm and
+     silently does nothing. (The numeric-column rule above has the same problem
+     and gets away with it only because it asks for the 2mm it already has.) */
+  padding-left: 2mm !important;
+}
+
+/* Any optional totals on the left, the authoriser's signature rule on the
+   right. Only the authoriser signs, so only they get a rule. */
+/* Both names sit in here, so "Prepared by" and "Authorised by" share a
+   baseline across the foot of the pass — `align-items: flex-end` is what does
+   that, and `justify-content: space-between` pushes them to opposite corners.
+   "Prepared by" used to be a separate line below this block, 2.88mm lower than
+   "Authorised by" and eating a row of the space the authoriser signs in.
+
+   `min-height` is the signing room. Everything inside is bottom-aligned, so
+   the height above the rule is empty space to write in: at 15mm the gap
+   between the table and the rule measures ~14mm, against 10.38mm before.
+   Raising it further starts to squeeze a full 26-item table, which has first
+   claim on the page — check `pass.scrollHeight` against `clientHeight` on
+   /print/2 after changing it.
+
+   `margin-top: auto` pins the whole block to the foot of the pass. */
+/* Everything that belongs at the END of the pass, held together and pushed to
+   the bottom by ONE auto margin. Two of them — one here and one on .pass-foot,
+   which is how this started — divide the leftover space between the blocks and
+   leave the totals floating in the middle of the page. */
+/* The totals row, inside the table's own grid. Its height is fixed and comes
+   out of ITEM_BODY_MM (db.TOTALS_ROW_MM), so the ruled box still ends exactly
+   where it always did. */
+table.items-table tfoot td {
+  height: 5.5mm;
+  border-top: 1px solid #000;
+  /* Bigger and heavier than the 7pt item rows above, so the summary reads as a
+     summary at a glance rather than as one more line of the list. 9pt sets a
+     line box of about 3.2mm, which still sits inside the 5.5mm the row is
+     given, so nothing grows and the pass does not overflow.
+     Weight and size are set here rather than only on the <strong>: the "Total"
+     label is not inside one, and a bold figure beside a light label reads as
+     though only half the row matters. */
+  font-size: 9pt;
+  font-weight: 700;
+  vertical-align: middle;
+  /* Browsers drop weight along with colour on some print paths unless told to
+     render the page as authored. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+table.items-table tfoot strong { font-weight: 800; }
+
+/* Vehicle on the left of the item column, the word Total hard right against
+   the figures it introduces. On a DIV inside the cell, not on the cell: a td
+   with display:flex is no longer a table-cell, leaves the column grid and
+   takes its part of the ruled border with it. */
+table.items-table tfoot .totals-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3mm;
+}
+
+.totals-label { font-weight: 700; letter-spacing: .02em; }
+
+.pass-end {
+  margin-top: auto;
+}
+
+
+
+
+
+.pass-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 3mm;
+  padding-top: 1.5mm;
+  font-size: 7.5pt;
+  /* Deliberate whitespace: everything inside is bottom-aligned, so this is the
+     room above the rule for somebody to sign in. 15mm gives 13.26mm between
+     the table and the rule; an earlier layout gave 10.38mm and was changed for
+     being too tight. */
+  min-height: 15mm;
+}
+
+/* The totals moved INSIDE the table, taking their height out of the table's
+   own budget instead of out of this. So a page carrying totals no longer has
+   to buy that space here, and the signing room is the same 15mm on every pass
+   again — it had been cut to 11.8mm to make room for a strip that no longer
+   exists. */
+
+
+.foot-side { text-align: center; flex: none; }
+
+.foot-middle {
+  flex: 1;
+  align-self: flex-end;
+  font-size: 7pt;
+  padding-bottom: 1mm;
+}
+.foot-middle > div { margin-bottom: .8mm; }
+
+.sign-line {
+  border-top: 1px solid #000;
+  width: 35mm;
+  margin-bottom: 1mm;
+}
+
+/* Who generated the pass. Deliberately quiet — it is a record of provenance,
+   not a signature, so it must not compete with "Authorised by" above it. */
+/* A flex item in .pass-foot now, sharing its baseline with "Authorised by".
+   No margin-top: that would push it off the shared baseline, which is the one
+   thing this block exists to hold. `flex: none` keeps a long name from
+   squeezing the signature block on the right. */
+.prepared-by {
+  flex: none;
+  max-width: 45%;
+  font-size: 5.5pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #888888;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-messages {
+  list-style: none;
+  margin: 0;
+  padding: 10px 18px;
+  background: #fdf4e3;
+  border-bottom: 1px solid #e4e1db;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  color: #855200;
+}
+
+@media print {
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  .sheet { box-shadow: none; margin: 0; }
+}
+
+/* Page indicator, shown only when a pass runs to more than one page. */
+.page-of {
+  font-size: 6pt;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-top: 0.4mm;
+}
+
+/* One sheet per printed page. Without this every page after the first would
+   run on into the previous one instead of starting a new sheet. */
+@media print {
+  .sheet { page-break-after: always; break-after: page; }
+  .sheet:last-of-type { page-break-after: auto; break-after: auto; }
+}
